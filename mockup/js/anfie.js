@@ -17,25 +17,44 @@ export function aimAt(from, to) {
   return { yaw: Math.atan2(dx, -dz) * rad, pitch: Math.atan2(dy, Math.hypot(dx, dz)) * rad };
 }
 
-// the short descent into the amphitheatre (E-DESIGN «Entrada»): out of the hat's dark 22 m over the stage looking straight down through the
-// shell's opening, then three jumps with short holds between them; in the last one the gaze rises from the floor to the screen and the
-// camera settles at eye height in the centre (the gallery's place). ms 0 → 2100 (E2); ease: the house curve (EASE.cam), linear in the tests.
-// Round E2 (the creative chat's point 2, options a + b): no pause at 5 m — the last jump starts as the second ends (2 100 ms in all); and
-// the gaze starts to rise in the second jump, once the camera is below the shell's crest (9.2 m: above it the island's edge would show),
-// from straight down to −45° at 5 m, then up to the screen in the last jump — the water's mirror leaves the frame's centre
-const JUMPS = [{ t0: 0, t1: 500, y0: 22, y1: 12 }, { t0: 650, t1: 1150, y0: 12, y1: 5 }, { t0: 1150, t1: 2100, y0: 5, y1: 1.9, look: true }];
-const CREST = 9.2, PITCH_5M = -45;   // E2: −55 in the plan left the frame's lower centre on the water (16–36 %)
-export const DESCENT_MS = 2100, LAST_JUMP_MS = 1150;
-export function descentAt(ms, ease = t => t) {
-  let y = JUMPS[0].y0, pitch = -90;
-  for (const j of JUMPS) {
-    if (ms < j.t0) break;
-    const k = ease(Math.min(1, (ms - j.t0) / (j.t1 - j.t0)));
-    y = j.y0 + (j.y1 - j.y0) * k;
-    pitch = j.look ? PITCH_5M + (0 - PITCH_5M) * k : y > CREST ? -90 : -90 + (PITCH_5M + 90) * Math.min(1, (CREST - y) / (CREST - 5));
-  }
-  return { pos: [0, y, 0], pitch };
+// the descent into the amphitheatre, 22 m over the stage looking straight down through the shell's opening, to eye height in the centre
+// (the gallery's place). Round F (F-DESIGN «A descida»): one movement, no jumps — the height on a cubic ease-out (it starts at the dive's
+// speed; its speed and its acceleration nil at the landing); the gaze straight down until the camera passes the crest (9.2 m: above it
+// the island's edge would show, E2), then up on one smooth curve that passes −45° at 5 m (E2: the water's mirror out of the frame's
+// centre) and reaches the screen (0°) at the landing. The short version (later entries, a work brought by the page) is the same curve's
+// last part, from 5 m, played in SHORT_MS.
+const CREST = 9.2, TOP = 22, FLOOR = 1.9;
+export const DESCENT_MS = 2200, SHORT_FROM = 5, SHORT_MS = 800;
+const yAt = u => TOP - (TOP - FLOOR) * (1 - Math.pow(1 - u, 3));                          // u: 0 → 1 over DESCENT_MS
+const uAt = y => 1 - Math.cbrt(1 - (TOP - y) / (TOP - FLOOR));                             // its inverse
+const U_CREST = uAt(CREST), U_5 = uAt(SHORT_FROM);
+const smooth = x => x * x * (3 - 2 * x);
+// the gaze: smoothstep of √w, w the way from the crest to the landing — √ puts −45° at 5 m (w ≈ 0.25), and its rate is finite at the crest
+const pitchAt = u => u <= U_CREST ? -90 : -90 + 90 * smooth(Math.sqrt(Math.min(1, (u - U_CREST) / (1 - U_CREST))));
+const uOf = (ms, from) => from === TOP ? Math.min(1, Math.max(0, ms / DESCENT_MS)) : U_5 + (1 - U_5) * Math.min(1, Math.max(0, ms / SHORT_MS));
+export function descentAt(ms, { from = TOP } = {}) {
+  const u = uOf(ms, from);
+  return { pos: [0, u >= 1 ? FLOOR : yAt(u), 0], pitch: u >= 1 ? 0 : pitchAt(u) };
 }
+// the descent's speed (m/s, downward) at ms — for the tests, and to match the dive's speed as it passes the hat's mouth
+export function descentSpeed(ms, opts = {}) {   // one-sided at the ends: at 0 ms it is the speed the descent starts with
+  const T = (opts.from ?? TOP) === TOP ? DESCENT_MS : SHORT_MS, a = Math.max(0, ms - 0.5), b = Math.min(T, ms + 0.5);
+  return b > a ? (descentAt(a, opts).pos[1] - descentAt(b, opts).pos[1]) / ((b - a) / 1000) : 0;
+}
+
+// Round F: the room turns with the cursor at the sides' edges — 0 at 10 % of the width from the edge, 60°/s from 2 % on (negative: left)
+export function edgeTurn(x, width) {
+  const d = Math.min(x, width - x) / width; if (d >= 0.10) return 0;
+  const v = 60 * smooth(Math.min(1, (0.10 - d) / 0.08)); return x < width / 2 ? -v : v;
+}
+// Round F: the drag's inertia — a gesture over 30°/s keeps turning, slowing down (τ 0.35 s); nil below 2°/s or from 1.2 s on
+export function fling(v0) {
+  if (Math.abs(v0) < 30) return null;
+  return t => { if (t >= 1.2) return 0; const v = v0 * Math.exp(-t / 0.35); return Math.abs(v) < 2 ? 0 : v; };
+}
+// Round F: the gaze up and down as far as straight up and straight down, never over the top
+export const PITCH_MAX = 89;
+export const clampPitch = p => Math.max(-PITCH_MAX, Math.min(PITCH_MAX, p));
 
 // a wheel event → the turn it asks for. Two fingers on a touchpad come in pixels (deltaMode 0): across turns, along tilts (a swipe up
 // looks up); a classic mouse wheel comes in lines (deltaMode 1): it turns, step by step; a pinch comes with ctrlKey: the lens only

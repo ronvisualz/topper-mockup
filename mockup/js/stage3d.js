@@ -8,11 +8,11 @@
    laptop — «à porta» (the entry: curtains open, the light goes from «sala acesa» to «espetáculo», the first work comes out) and
    «no lugar» (the rest), joined by a 2 400 ms descent; the phone has one. The hats are the brand hat (≤ 3 000 triangles). */
 import * as THREE from 'three';
-import { clamp, lerp, fit, damp, EASE, onFrame, frameStats, log, isPhone } from './util.js';
+import { clamp, lerp, fit, damp, EASE, onFrame, frameStats, setHeavy, log, isPhone } from './util.js';
 import { asset } from './data.js';
 import { loadTheatre, loadHat, paintHat } from './theatre3d.js';
 import { loadAnfi } from './anfi3d.js';
-import { pickHat, aimAt, descentAt, DESCENT_MS, LAST_JUMP_MS, wheelLook } from './anfie.js';
+import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch, edgeTurn } from './anfie.js';
 import { createCloth, smoothGrid, gridNormals } from './silkcloth.js';
 
 const RED = 0xe02727;
@@ -123,6 +123,21 @@ export function cleanHat(src) {
 }
 const _sb = new THREE.Vector3(), _sb2 = new THREE.Vector3();   // E3: screenBehind's ray and screenSpan's points, reused
 const _qScreen = new THREE.Quaternion();                          // E3: the screen's plane (the card lands in it), the identity
+
+/* round F (Task 9, GUARDA-PLANO Task 1): a renderer with no graphics acceleration goes straight to the flat version, before the hat.
+   First a probe context that refuses a major performance caveat (when a plain one works, the caveat is software); then the renderer's
+   name — only these five words decide: an empty or masked name decides nothing and leaves it to the fps guard. Asked once a visit */
+let softGL = null;
+const SOFT_NAME = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
+export function softwareGL() {
+  if (softGL != null) return softGL;
+  const ctx = o => { const c = document.createElement('canvas'); try { return c.getContext('webgl2', o) || c.getContext('webgl', o); } catch (e) { return null; } };
+  const drop = gl => { const x = gl && gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); };
+  const strict = ctx({ failIfMajorPerformanceCaveat: true });
+  if (!strict) { const any = ctx({}); softGL = !!any; drop(any); return softGL; }   // no WebGL at all is not this: its own message stays
+  const info = strict.getExtension('WEBGL_debug_renderer_info'), name = info ? String(strict.getParameter(info.UNMASKED_RENDERER_WEBGL) || '') : '';
+  drop(strict); softGL = SOFT_NAME.test(name); return softGL;
+}
 
 export function createStage3D(canvas, { projects, reduced, onShown, onState, theatreOn = () => false, anfiOn = () => false }) {
   let renderer;
@@ -311,9 +326,9 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     const I = AN.info.cams, wide = innerWidth / innerHeight >= 1.55, ph = isPhone(), V = a => new THREE.Vector3(a[0], a[1], a[2]);
     if (name === 'galeria') { const c = I.galeria, pos = V(c.pos), y = THREE.MathUtils.degToRad(anYaw), p = THREE.MathUtils.degToRad(anPitch);
       return { name, pos, look: pos.clone().add(new THREE.Vector3(Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p))), fov: lerp(ph ? 84 : c.fov, galFov, galZoom) }; }   // a phone held upright: a wider lens, about 45° across; closer on a portal (C2b)
-    // round E: the descent (descentAt at descMs, on the house curve): over the stage's centre, the gaze from straight down to the screen;
-    // the gallery's lens. A pitch of −90° exactly would leave lookAt no «up»: −89.5 at most
-    if (name === 'descida') { const d = descentAt(descMs, EASE.cam), p = THREE.MathUtils.degToRad(Math.max(-89.5, d.pitch)), pos = V(d.pos);
+    // round E: the descent (descentAt at descMs; round F: one movement, its own curve, from descFrom m): over the stage's centre, the gaze
+    // from straight down to the screen; the gallery's lens. A pitch of −90° exactly would leave lookAt no «up»: −89.5 at most
+    if (name === 'descida') { const d = descentAt(descMs, { from: descFrom }), p = THREE.MathUtils.degToRad(Math.max(-89.5, d.pitch)), pos = V(d.pos);
       return { name, pos, look: pos.clone().add(new THREE.Vector3(0, Math.sin(p), -Math.cos(p))), fov: ph ? 84 : I.galeria.fov }; }
     // round E: the viewing pose, close to the screen. A computer: level with the screen's centre (4.3 m: face on, no keystone — 4.0 m
     // looking up made its lower edge wider), 8 m from it, the lens worked out from the window's shape so the screen fills VER_SHARE of the
@@ -343,8 +358,16 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       if (t >= 1) { tweens.splice(i, 1); log({ name: tw.name, dir: 1, end: now, took: Math.round(now - tw.start) }); tw.res(); } }
   }
   function finishTweens() { while (tweens.length) { const tw = tweens.pop(); tw.fn(1); tw.res(); } }
+  /* round F (Task 8): the room dims around the big screen like a cinema — DIM_VER of its light in «ver» (the hats DIM_HAT), 1 everywhere
+     else. The change rides the camera's own journey (its eased progress), so it follows every way into and out of «ver» */
+  let DIM_VER = 0.2, dimU0 = 0, dimU = 0; const DIM_HAT = 0.6;
+  function dimFrame() {
+    if (!AN || !AN.setDim) return; const end = anCam === 'ver' ? 1 : 0, u = anFrom && anCamK < 1 ? lerp(dimU0, end, EASE.cam(anCamK)) : end; dimU = u;
+    const k = u >= 1 ? DIM_VER : u <= 0 ? 1 : lerp(1, DIM_VER, u), h = u >= 1 ? DIM_HAT : u <= 0 ? 1 : lerp(1, DIM_HAT, u), d = AN.dim;
+    if (d.k !== k || d.hatK !== h) AN.setDim(k, h);
+  }
   function camTo(name, dur, label = name, open = null) {     // a journey from wherever the camera is now; open: {ms, fov} — the lens opens to fov over the first ms
-    anFrom = { pos: camera.position.clone(), look: anLook.clone(), fov: camera.fov, open: open ? { ...open, dur } : null }; anCam = name; anCamK = 0;
+    dimU0 = dimU; anFrom = { pos: camera.position.clone(), look: anLook.clone(), fov: camera.fov, open: open ? { ...open, dur } : null }; anCam = name; anCamK = 0;
     return tween(label, dur, t => { anCamK = t; });
   }
   function lightTo(k, dur) { const k0 = AN.mix; return tween('luz', dur, t => AN.setMix(lerp(k0, k, EASE.cam(t)))); }
@@ -360,11 +383,12 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
      drawn before the room has loaded. */
   const introScene = new THREE.Scene(); introScene.background = new THREE.Color(0x050507);
   const introCam = new THREE.PerspectiveCamera(36, 1, 0.01, 20), introPivot = new THREE.Group(); introScene.add(introPivot);
-  const introMat = new THREE.ShaderMaterial({ vertexColors: true, side: THREE.DoubleSide,   // opaque: it appears by its colour rising from the dark (a fading alpha showed the hat through itself)
-    uniforms: { uOp: { value: 0 }, uY0: { value: 0 }, uH: { value: 1 }, uIdMode: { value: 0 }, uCX: { value: 0 }, uCZ: { value: 0 }, uCrownR: { value: 1 }, uRimK: { value: 0.10 }, uRimP: { value: 4 }, uMouthC: { value: new THREE.Vector3() }, uMouthN: { value: new THREE.Vector3(0, 0, 1) }, uMouthR: { value: 0 } },
+  const introMat = new THREE.ShaderMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false,   // round F: no tone mapping (its colours are written as they are): one program whatever the stage's tone mapping
+      // opaque: it appears by its colour rising from the dark (a fading alpha showed the hat through itself)
+    uniforms: { uOp: { value: 0 }, uY0: { value: 0 }, uH: { value: 1 }, uIdMode: { value: 0 }, uCX: { value: 0 }, uCZ: { value: 0 }, uCrownR: { value: 1 }, uRimK: { value: 0.10 }, uRimP: { value: 4 }, uMouthC: { value: new THREE.Vector3() }, uMouthN: { value: new THREE.Vector3(0, 0, 1) }, uMouthR: { value: 0 }, uBand: { value: 0.117 } },
     vertexShader: 'uniform float uCX; uniform float uCZ; varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vY; varying float vR; void main(){ vC = color; vY = position.y; vR = length(position.xz - vec2(uCX, uCZ)); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }',
     // the colours are linear (as the stage's hats'); written through the sRGB curve here, so the lining at the mouth is exactly #E02727
-    fragmentShader: `uniform float uOp; uniform float uY0; uniform float uH; uniform float uIdMode; uniform float uCrownR; uniform float uRimK; uniform float uRimP; uniform vec3 uMouthC; uniform vec3 uMouthN; uniform float uMouthR; varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vY; varying float vR;
+    fragmentShader: `uniform float uBand; uniform float uOp; uniform float uY0; uniform float uH; uniform float uIdMode; uniform float uCrownR; uniform float uRimK; uniform float uRimP; uniform vec3 uMouthC; uniform vec3 uMouthN; uniform float uMouthR; varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vY; varying float vR;
       vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
       void main(){ vec3 n = normalize(vN); vec3 v = normalize(cameraPosition - vW); float nv0 = dot(n, v); if (!gl_FrontFacing) n = -n;
         float lining = step(0.5, vC.r) * step(vC.g, 0.35), depth = (vY - uY0) / uH;
@@ -380,19 +404,36 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
         /* E2 (the creative chat's point 1): black felt — a base of 1 % (the band a little more), so the brim's median stays ≤ 12 % lightness;
            the rim separates the silhouette from the dark */
         float base = mix(0.010, 0.016, step(0.02, max(vC.r, max(vC.g, vC.b))));
-        vec3 shell = srgb(vec3(base * key)) + vec3(rim), lin = vec3(0.8784, 0.1529, 0.1529) * (1.0 - smoothstep(0.06, 0.55, depth));   /* the lining: the brand red #E02727 at the mouth, black within */
+        vec3 shell = srgb(vec3(base * key)) + vec3(rim), lin = vec3(0.8784, 0.1529, 0.1529) * (1.0 - step(uBand, depth));   /* the lining: the brand red #E02727 in a band at the mouth (round F: past it the room shows — the mouth's disc hides the rest) */
         gl_FragColor = vec4(mix(vec3(0.0196, 0.0196, 0.0275), mix(shell, lin, max(lining, inside)), uOp), 1.0); }` });   /* from the background (#050507) to the hat */
   const introHat = new THREE.Mesh(hatGeometry(0x000000), introMat); introPivot.add(introHat);
   /* E3 (the creative chat's point 4): the cut line — the felt's shell (the crown and the brim; not the band nor the lining) drawn again by
      its back faces, pushed out on screen by uW px along its normals: what shows is a line of constant width at the silhouette (and where the
      crown stands over the brim), neutral, 18–25 %. A rim light by n·v could not do it: the model's normals at the silhouette stay 0.2–0.3
      from it (a stronger, narrower rim got darker at the edge), and at 100 ms it lit the whole brim's top, seen edge-on */
-  const introHullMat = new THREE.ShaderMaterial({ side: THREE.BackSide,
+  const introHullMat = new THREE.ShaderMaterial({ side: THREE.BackSide, toneMapped: false,
     uniforms: { uW: { value: 1.25 }, uRes: { value: new THREE.Vector2(1, 1) }, uCol: { value: 0.38 }, uOp: { value: 0 }, uIdMode: { value: 0 } },
     vertexShader: 'uniform float uW; uniform vec2 uRes; void main(){ vec4 c = projectionMatrix * modelViewMatrix * vec4(position, 1.0); vec4 m = projectionMatrix * vec4(normalize(normalMatrix * normal), 0.0); vec2 d = m.xy; float l = length(d); if (l > 1e-6) c.xy += d / l * uW * 2.0 / uRes * c.w; gl_Position = c; }',
     fragmentShader: 'uniform float uCol; uniform float uOp; uniform float uIdMode; void main(){ if (uIdMode > 0.5) { gl_FragColor = vec4(0.3, 0.3, 0.3, 1.0); return; } gl_FragColor = vec4(mix(vec3(0.0196, 0.0196, 0.0275), vec3(uCol), uOp), 1.0); }' });
   const introHull = new THREE.Mesh(new THREE.BufferGeometry(), introHullMat); introHull.visible = false; introHat.add(introHull); let hullW = 1.25, hullCol = null;
-  let introRT = null, introTurn = 0, hatRaw = null, introK = 1, introOn = false, introAppear = 0, introDive = 0, anDark = false, anDarkSince = 0, entryId = 0, anHint = false, descMs = 0;
+  /* round F (F-DESIGN «A entrada», Task 4): the room at the bottom of the hat. The mouth's disc, a band's depth inside the hat (BAND of its
+     height past the felt's ring), writes depth only: through the mouth nothing of the hat past the band is drawn. With the mouth open
+     (the turn, the dive) the room is drawn first, from the descent's first pose, straight to the screen; then the hat over it, the
+     depth cleared — the disc keeps the room in the mouth, a quad at the far plane paints the dark everywhere else (introBg), and the hat
+     its own pixels. No render target: the room keeps its own colour pipeline, the same image the descent then starts from */
+  const BAND = 0.05, RING = 0.03 / 0.45, BG_COL = introScene.background;
+  const discMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, colorWrite: false, toneMapped: false, uniforms: { uId: { value: 0 } },
+    vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float uId; void main(){ gl_FragColor = vec4(vec3(uId), 1.0); }' });
+  const mouthDisc = new THREE.Mesh(new THREE.CircleGeometry(1, 64), discMat); mouthDisc.renderOrder = -2; introHat.add(mouthDisc);
+  const mouthRef = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false })); mouthRef.layers.set(30); introHat.add(mouthRef);   // tests: the opening's own area
+  const introBg = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthWrite: false, toneMapped: false, uniforms: {},
+    vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.9999, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0196, 0.0196, 0.0275, 1.0); }' }));
+  introBg.frustumCulled = false; introBg.renderOrder = -1; introBg.visible = false; introScene.add(introBg);
+  // round F (Task 5): never left out of a frame — off it at the glide's start, the hat was first drawn as it came in (its programs' first use
+  // and ANGLE's draw-time costs, 17–31 ms, with the hat in view); drawn from the first frame under the veil, those costs stay there
+  introHat.frustumCulled = false; introHull.frustumCulled = false; mouthDisc.frustumCulled = false;
+  let glideK = 1, introPortal = false, introFase = '', introT0 = 0, introHoldT = null, waitFrom = 0, roomOK = true, waitLogged = false;
+  let introRT = null, introTurn = 0, hatRaw = null, introK = 1, introOn = false, introAppear = 0, introDive = 0, anDark = false, anDarkSince = 0, entryId = 0, anHint = false, descMs = 0, descFrom = 22;
   let hatClean = null, introModel = false, rimSet = null;   // E3: the model's hat cleaned for the entry (cleanHat), once; the hat set up is the model's
   function introSetup() {          // the site's hat (the brand hat, black felt), its mouth toward the camera, 0.45 m tall
     introModel = !!hatRaw; introMat.uniforms.uRimK.value = rimSet != null ? rimSet : hatRaw ? 0.10 : 0.16;   // the lathe (no cut line) keeps E2's rim
@@ -408,22 +449,41 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2, P = g.attributes.position, C = g.attributes.color; let cr = 0;
     for (let i = 0; i < P.count; i++) { if (C.getX(i) > 0.5 && C.getY(i) < 0.35) continue; if ((P.getY(i) - b.min.y) / H > 0.3) cr = Math.max(cr, Math.hypot(P.getX(i) - cx, P.getZ(i) - cz)); }
     introMat.uniforms.uCX.value = cx; introMat.uniforms.uCZ.value = cz; introMat.uniforms.uCrownR.value = cr || 1;
-    introHat.position.set(-cx, -b.min.y, -cz); introPivot.scale.setScalar(introK); introPivot.rotation.set(-Math.PI / 2, 0, 0);   // the mouth (y min) faces +z
-    introAppear = 0; introDive = 0; introTurn = 0; introMat.uniforms.uOp.value = 0;
+    introHat.position.set(-cx, -b.min.y, -cz); introPivot.scale.setScalar(introK);   // the pivot is the mouth's centre (y min)
+    // round F: the mouth's disc a band deep, the opening's own disc at the felt's ring (tests); the red lining only in the band
+    const r = 0.160 * H / 0.45; introMat.uniforms.uBand.value = RING + BAND;
+    mouthDisc.position.set(cx, b.min.y + (RING + BAND) * H, cz); mouthDisc.rotation.set(-Math.PI / 2, 0, 0); mouthDisc.scale.setScalar(r * 0.99);
+    mouthRef.position.set(cx, b.min.y + RING * H, cz); mouthRef.rotation.set(-Math.PI / 2, 0, 0); mouthRef.scale.setScalar(r);
+    introAppear = 0; introDive = 0; introTurn = 0; glideK = 0; introMat.uniforms.uOp.value = 0;
   }
-  // E2 (the creative chat's point 1): in its first 400 ms the hat is seen at three quarters — standing, the camera above and in front (the
-  // crown's top and the brim as an ellipse) — and turns its mouth to the viewer as the camera comes down and closer; it rises from the dark
-  // in the first 180 ms
-  function introAt(ms) { introAppear = EASE.cam(Math.min(1, ms / 180)); introTurn = EASE.between(Math.min(1, ms / 400)); }   // the house «between» curve (symmetric): EASE.cam turned it 80 % by 200 ms
-  const introLook = new THREE.Vector3();
-  function introFrame() {           // then the camera on the hat's axis: 1.7 m out, into its mouth, 0.25 m deep (its lining black there)
+  /* round F (F-DESIGN «A entrada», Task 4; the owner: «o chapéu a aparecer de lado num movimento suave e depois virar a abertura para o ecrã
+     onde já aparece ao fundo o anfiteatro»). The hat lies in profile, its mouth to the side it came from, its crown ahead: it glides in from
+     the left and slows to the centre (GLIDE_MS at least, a cubic ease-out); turning slowly about its own axis all along, and floating a
+     little while it waits for the room; then it turns its mouth to us (TURN_MS) and the room shows at the bottom. The camera a little
+     above (8°) at the side; through the turn it comes round in front of the mouth, 1.7 m out — the pose the dive starts from */
+  const GLIDE_MS = 1200, TURN_MS = 500, DIVE_MS = 600, GLIDE_X = 0.5, SPIN_W = 0.35, WAIT_MS = 3000;
+  function introAt(ms) { introAppear = EASE.cam(Math.min(1, ms / 300)); glideK = Math.min(1, ms / GLIDE_MS); introTurn = 0; }   // tests and proofs: the hat at «ms» of its glide
+  const introLook = new THREE.Vector3(), qYaw = new THREE.Quaternion(), qTip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), qSpin = new THREE.Quaternion(), AX_Y = new THREE.Vector3(0, 1, 0), hatAxis = new THREE.Vector3();
+  let introSpinA = 0, introWaitK = 0;
+  function introFrame() {           // then the camera on the hat's axis: 1.7 m out, into its mouth, 0.25 m deep
     introCam.aspect = innerWidth / innerHeight; introCam.fov = lerp(36, 30, introDive); introCam.updateProjectionMatrix();
-    const rx = -Math.PI / 2 * introTurn; introPivot.rotation.set(rx, 0, 0);   // the pivot is the mouth's centre: standing (0) → mouth to the camera (−90°)
-    // E3 (the creative chat's point 4): a narrow window steps the camera back, so the hat at 100 ms takes ≤ 84 % of its width (on a 16:10
-    // window it takes 30 %: 0.477 / aspect; on a phone it took 103 %, the brim cut on both sides) — from 0.57:1 down
-    const kD = Math.max(1, 0.568 / introCam.aspect);
-    if (introDive > 0) { introCam.position.set(0, 0, lerp(1.7 * kD, -0.25, introDive)); introCam.lookAt(0, 0, -1); }
-    else { introLook.set(0, 0.225 * Math.cos(rx), 0.225 * Math.sin(rx)).multiplyScalar(1 - introTurn); introCam.position.set(0, lerp(0.8, 0, introTurn), lerp(2.1, 1.7, introTurn)).sub(introLook).multiplyScalar(kD).add(introLook); introCam.lookAt(introLook); }
+    // E3 (the creative chat's point 4): a narrow window steps the camera back — round F: from 1.1:1 down (the hat turned to us, its brim
+    // 60 % of a 16:10 window, overflowed a phone at 0.568), so the hat keeps ≥ 6 % of margin on each side
+    const kD = Math.max(1, 1.1 / introCam.aspect), t = (introHoldT != null ? introHoldT : performance.now() - introT0) / 1000;
+    introSpinA = SPIN_W * t;
+    if (introFase === 'espera') introWaitK = Math.min(1, introWaitK + 0.03); else if (introFase !== 'deslize') introWaitK = Math.max(0, introWaitK - 0.05);
+    const k = EASE.between(introTurn);   // the turn on the house «between» curve
+    // the glide starts GLIDE_X m past the frame's left edge, whatever its shape (in metres alone, a phone started it 5.6 half-widths out)
+    const halfW = 1.9 * kD * Math.tan(THREE.MathUtils.degToRad(18)) * introCam.aspect, g = 1 - glideK;
+    introPivot.position.set(-(halfW + GLIDE_X) * g * g * g, 0.02 * introWaitK * Math.sin(t * 2.2), 0);
+    if (introDive > 0) { const zEnd = 0.05 - (RING + BAND) * 0.45 * lerp(0.9, 1, introAppear); introCam.position.set(0, 0, lerp(1.7 * kD, zEnd, introDive)); introCam.lookAt(0, 0, -1); }   // round F: to 5 cm before the mouth's disc, which then fills any frame
+    else { introLook.set(0.225 * (1 - k), 0, 0);   // the hat's middle at the glide's end (its crown ahead, +x), then the mouth
+      const D = lerp(1.9, 1.7, k) * kD; introCam.position.set(introLook.x, D * Math.tan(THREE.MathUtils.degToRad(8)) * (1 - k), D); introCam.lookAt(introLook); }
+    // in profile its mouth square to the line of sight wherever it is on its way (at the frame's edge the plain −90° showed it from behind:
+    // 134°), then turned to face the camera
+    const bearing = THREE.MathUtils.radToDeg(Math.atan2(introCam.position.x - introPivot.position.x, introCam.position.z - introPivot.position.z));
+    qYaw.setFromAxisAngle(AX_Y, THREE.MathUtils.degToRad((bearing - 90) * (1 - k))); qSpin.setFromAxisAngle(AX_Y, introSpinA);
+    introPivot.quaternion.copy(qYaw).multiply(qTip).multiply(qSpin);   // the mouth (−y) to the side in profile, to +z (the camera) once turned
     introMat.uniforms.uOp.value = introAppear; introPivot.scale.setScalar(introK * lerp(0.9, 1, introAppear));   // it grows a little as it appears, about its mouth
     // E3: the mouth's disc in the world (the felt's ring at the mouth: its top, 0.03 of the model's 0.45 up, its opening r 0.160), its
     // normal out of the hat — the felt's inside takes the lining's colour only seen through it
@@ -431,24 +491,107 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     mu.uMouthC.value.set(mu.uCX.value, mu.uY0.value + 0.03 * mu.uH.value / 0.45, mu.uCZ.value).applyMatrix4(introHat.matrixWorld);
     mu.uMouthN.value.set(0, -1, 0).transformDirection(introHat.matrixWorld); mu.uMouthR.value = 0.160 * mu.uH.value / 0.45 * introPivot.scale.x;
     const hu = introHullMat.uniforms; hu.uOp.value = introAppear; renderer.getDrawingBufferSize(hu.uRes.value); hu.uW.value = hullW * renderer.getPixelRatio();   // E3: the cut line, hullW CSS px
-    hu.uCol.value = hullCol != null ? hullCol : isPhone() ? 0.33 : Math.max(0.28, 0.38 - 0.1 * (renderer.getPixelRatio() - 1));   // measured: 0.38 on a computer at 1× (a denser screen a touch darker), 0.33 on a phone (at 0.38 its contour read 0.25–0.26)
+    hu.uCol.value = (hullCol != null ? hullCol : isPhone() ? 0.33 : Math.max(0.28, 0.38 - 0.1 * (renderer.getPixelRatio() - 1))) * lerp(0.82, 1, k);   // measured: 0.38 on a computer at 1× (a denser screen a touch darker), 0.33 on a phone (at 0.38 its contour read 0.25–0.26); round F: in profile the contour, longer and straighter, read 0.286 — 0.82 of it there
   }
-  const anDescend = short => { const from = short ? LAST_JUMP_MS : 0; return tween(short ? 'ultimo-salto' : 'descida-e', short ? 800 : DESCENT_MS, t => { descMs = from + (DESCENT_MS - from) * t; }); };
+  // round F: the whole descent (DESCENT_MS) or its last part from 5 m (SHORT_MS) — one curve, no jumps (anfie.js descentAt)
+  const anDescend = short => { descFrom = short ? SHORT_FROM : 22; const T = short ? SHORT_MS : DESCENT_MS; return tween(short ? 'ultimo-salto' : 'descida-e', T, t => { descMs = T * t; }); };
   function anLand(p, carried) {     // the 360° at eye height in the centre, facing the screen; the hint until the first move
     anState = 'galeria'; anCam = 'galeria'; anYaw = 0; anPitch = 0; galZoom = 0; anFrom = null; anCamK = 1; anHint = true; anTextIn = true;
-    const t = performance.now(); log({ name: 'aterra', t }); log({ name: 'texto-entra', t });
+    const t = performance.now(); log({ name: 'aterra', t }); log({ name: 'texto-entra', t }); anLanded = true;   // round F (Task 9): the guard's reserve from here
     if (carried) enqueue(() => chooseFrom360(p));
   }
+  /* round F (F-PLANO Task 3): the room made ready — every program compiled, every picture and every mesh on the GPU, one full frame drawn,
+     the film playing and its light read — so the descent's first frame costs what any other does. sliced (the hat in view): in pieces,
+     each one after a frame has gone (requestAnimationFrame, then setTimeout 0): the programs asked for in batches of 8 and compiled by the
+     browser in the background (KHR_parallel_shader_compile), each picture uploaded alone, each object drawn alone into one pixel (layer
+     31, the lights too: its program's own variant, its buffers), the water's mirror last (it draws the room). Not sliced (hidden: the
+     dark, the page's veil): at once, the quickest. The throwaway test of 2 Dec (navegacao/TESTE-ENTRADA.md) measured both */
+  let prepStats = null, noParallel = false, introSpin = 0, introReady = true;
+  const parallelOK = () => !noParallel && !!renderer.extensions.get('KHR_parallel_shader_compile');
+  const afterFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  async function prepareRoom(id, { sliced, carried, veilRes = () => {} }) {
+    const st = prepStats = { sliced, paralelo: parallelOK(), pior: 0, pedacos: 0, programas: 0, frameInteiro: null, maiores: [] };
+    if (sliced) { await afterFrame(); if (id !== entryId) return; }   // the entry's own setup (go) in a task of its own
+    log({ name: 'prep-inicio', t: performance.now(), sliced });
+    let kind = '';   // the slowest pieces, by kind (tests and the ledger)
+    const piece = async fn => { const a = performance.now(), np = renderer.info.programs.length; try { fn(); } catch (e) {} const d = Math.round(performance.now() - a); if (renderer.info.programs.length > np) kind += ' +prog' + (renderer.info.programs.length - np); st.pior = Math.max(st.pior, d); st.pedacos++;
+      if (d >= 8) { st.maiores.push(kind + ' ' + d); st.maiores.sort((x, y) => +y.split(' ').pop() - +x.split(' ').pop()); st.maiores.length = Math.min(st.maiores.length, 6); }
+      if (sliced) await afterFrame(); return id === entryId; };
+    const sv = screen.visible; silkC.visible = true; screen.visible = true; burst.visible = true;
+    const mrt = AN.mirrorTarget ? AN.mirrorTarget() : null, inMirror = fn => { const rt = renderer.getRenderTarget(); renderer.setRenderTarget(mrt); try { return fn(); } finally { renderer.setRenderTarget(rt); } };
+    if (!sliced) {
+      try { renderer.compile(scene, camera); if (renderer.compileAsync) await renderer.compileAsync(scene, camera); if (mrt) inMirror(() => renderer.compile(scene, camera)); } catch (e) {}
+      const a = performance.now(); try { renderer.render(scene, camera); } catch (e) {} st.frameInteiro = Math.round(performance.now() - a); veilRes();
+    } else {
+      const objs = [], lights = [], texs = new Set(), isT = v => v && v.isTexture && !v.isVideoTexture && !v.isRenderTargetTexture;
+      scene.traverse(o => { if (o.isLight) lights.push(o); });
+      scene.traverseVisible(o => { if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite)) return; objs.push(o);
+        for (const m of [].concat(o.material)) { if (!m) continue; for (const k in m) if (isT(m[k])) texs.add(m[k]); if (m.uniforms) for (const k in m.uniforms) { const v = m.uniforms[k] && m.uniforms[k].value; if (isT(v)) texs.add(v); } } });
+      const hook = o => o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender; objs.sort((a, b) => hook(a) - hook(b));   // the mirror last
+      // objects drawn alone into one pixel (layer 31, the lights too): their program's own variant, their buffers, and ANGLE's vertex
+      // shader for their vertex layout (built at the first draw, on the GPU thread)
+      const drawAlone = list => { const mask = camera.layers.mask, fcs = list.map(o => o.frustumCulled); lights.forEach(l => l.layers.enable(31)); list.forEach(o => { o.frustumCulled = false; o.layers.enable(31); }); camera.layers.set(31);
+        renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
+        try { renderer.render(scene, camera); } finally { renderer.setScissorTest(false); camera.layers.mask = mask; list.forEach((o, i) => { o.layers.disable(31); o.frustumCulled = fcs[i]; }); lights.forEach(l => l.layers.disable(31)); } };
+      // under the page's veil, before the hat is seen: what costs most — the large pictures' uploads (≥ 2 Mpx: the light maps, 4096 × 1024;
+      // the first 47–76 ms, the next 20–40 on the main thread and as much on the GPU's, which cannot be sliced without cutting the pictures —
+      // in the glide they made frames of 55–73 ms) and the stage hats' first draw (~35 ms: ANGLE's vertex shader for their layout). Then the
+      // veil may lift
+      { const a = performance.now(), area = t => (t.image && t.image.width * t.image.height) || 0, big = [...texs].filter(t => area(t) >= 2e6).sort((x, y) => area(y) - area(x));
+        try { for (const t of big) { renderer.initTexture(t); texs.delete(t); }
+          const hs = hats.filter(h => h.visible); await Promise.all(hs.map(h => renderer.compileAsync(h, camera, scene).catch(() => {}))); if (id !== entryId) return; drawAlone(hs); } catch (e) {}
+        st.veu = Math.round(performance.now() - a); veilRes(); }
+      // the programs: three.js's compileAsync waits only for a material's current program, so the screen's variants are asked for and
+      // waited for first, the mirror's after — asked for together, the screen's were drawn before they had linked (the GPU thread waited
+      // 30–35 ms on ANGLE's «MainLinkLoadEvent»)
+      const ask = async (inRT, out) => { kind = inRT ? 'programas do espelho' : 'programas';
+        for (let i = 0; i < objs.length; i += 8) if (!await piece(() => { for (const o of objs.slice(i, i + 8)) out.push((inRT ? inMirror(() => renderer.compileAsync(o, camera, scene)) : renderer.compileAsync(o, camera, scene)).catch(() => {})); })) return false;
+        return true; };
+      const screenW = [], mirrorW = [];
+      if (!await ask(false, screenW)) return;
+      for (const t of texs) { kind = 'textura ' + ((t.image && t.image.width) || '') + 'x' + ((t.image && t.image.height) || ''); if (!await piece(() => renderer.initTexture(t))) return; }   // the pictures while the programs link
+      await Promise.all(screenW); if (id !== entryId) return;
+      if (mrt) { if (!await ask(true, mirrorW)) return; await Promise.all(mirrorW); if (id !== entryId) return; }
+      for (const o of objs) if ((kind = 'desenho ' + (o.name || (o.parent && o.parent.name) || o.type) + ':' + (o.geometry && o.geometry.attributes.position ? o.geometry.attributes.position.count : 0)) && !await piece(() => drawAlone([o]))) return;
+      kind = 'frame'; if (!await piece(() => { const a = performance.now(); renderer.render(scene, camera); st.frameInteiro = Math.round(performance.now() - a); })) return;
+    }
+    silkC.visible = false; screen.visible = sv; burst.visible = false; st.programas = renderer.info.programs.length; log({ name: 'compilado', programas: st.programas });
+    // the film too: playing, its first frame already on the GPU (it cost 176 ms in view) — at most 2.5 s
+    if (!carried) await new Promise(res => { if (!video.paused && video.readyState >= 2) return res(); const to = setTimeout(res, 2500); video.addEventListener('playing', () => { clearTimeout(to); res(); }, { once: true }); });
+    if (id !== entryId) return;
+    kind = 'filme'; if (!await piece(() => { vtex.needsUpdate = true; renderer.initTexture(vtex); })) return; log({ name: 'filme-pronto', readyState: video.readyState });
+    // the final review of E2: the film's light read once here (its wait for the GPU hidden), so the room lands in it — not in the neutral
+    // light that the first reading after the landing then changed
+    if (!carried) { const src = screenMat.map === vtex ? video : posterTex.image;
+      kind = 'luz do filme'; if (!await piece(() => { if (src && (src.videoWidth || src.width)) { filmCx.clearRect(0, 0, 16, 16); filmCx.drawImage(src, 0, 0, 16, 16); readFilm(); for (let i = 0; i < 3; i++) anFilm[i] = anFilm.target[i]; anFilm.linS = anFilm.lin.slice(); } })) return; }
+    log({ name: 'sala-pronta', t: performance.now() });
+  }
+  // round F (Task 4): the «Loading» once the hat has waited WAIT_MS for the room (gliding or floating); the hat's own dark's after 1 s
+  const entryWait = () => introOn && !roomOK && (introFase === 'deslize' || introFase === 'espera') && performance.now() - waitFrom >= WAIT_MS;
   async function anEntry(id, p, carried, gate, roomReady, diveRes = () => {}) {
     await gate; if (id !== entryId) return;
-    log({ name: 'entrada-cartola', t: performance.now() });
-    await tween('cartola', 400, t => { introAt(t * 400); }); if (id !== entryId) return;
-    await tween('mergulho', 600, t => { introDive = EASE.cam(t); }); diveRes(); if (id !== entryId) return;   // the room's synchronous warm-up may start: the dark hides it
-    const t0 = performance.now(); introOn = false; anDark = true; anDarkSince = t0; log({ name: 'entrada-escuro', dir: 1, start: t0 });
-    anCam = 'descida'; anCamK = 1; anFrom = null; descMs = carried ? LAST_JUMP_MS : 0;
-    await Promise.all([roomReady, new Promise(r => setTimeout(r, 300))]); if (id !== entryId) return;
-    const t1 = performance.now(); anDark = false; anDarkSince = 0; log({ name: 'entrada-escuro', dir: 1, end: t1, took: Math.round(t1 - t0) });
-    await anDescend(carried); if (id !== entryId) return;
+    // round F (Task 5): the glide starts two frames after the page's veil has gone — the first frame Chrome composites then took ~100 ms
+    // on a first load (its own compositor's pipelines, Skia and Dawn, cold): dark to dark, the hat still off the frame, and now before it moves
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); if (id !== entryId) return;
+    // round F (Task 4): the glide (GLIDE_MS at least) while the room gets ready, a float if it is not ready yet, then the turn — it may
+    // start in the glide's last 200 ms, when the hat has slowed to the centre, so nothing ever stops
+    roomOK = false; roomReady.then(() => { roomOK = true; }); introT0 = performance.now(); introHoldT = null; introFase = 'deslize'; introPortal = false; introTurn = 0; introDive = 0; introWaitK = 0; waitFrom = introT0; waitLogged = false;
+    log({ name: 'entrada-cartola', t: introT0 });
+    const glide = tween('deslize', GLIDE_MS, t => { glideK = t; introAppear = EASE.cam(Math.min(1, t * GLIDE_MS / 300)); });
+    await new Promise(r => setTimeout(r, GLIDE_MS - 200)); if (id !== entryId) return;
+    if (!roomOK) { glide.then(() => { if (id === entryId && !roomOK) introFase = 'espera'; }); await roomReady; if (id !== entryId) return; }
+    introFase = 'viragem'; introPortal = true;
+    await tween('viragem', TURN_MS, t => { introTurn = t; }); if (id !== entryId) return;
+    await glide; introFase = 'mergulho';
+    // round F (Task 5): the dive and the descent are one movement. The room behind the mouth starts down as the dive starts (descentAt from
+    // its top — or from 5 m for a work brought by the page), so it comes up in the mouth as we go in; the camera speeds up (ease-in) and at
+    // the dive's end the mouth's disc fills the frame: the hat goes and the room, the same image, goes on down at the same speed («boca»).
+    // No dark, no cut
+    anCam = 'descida'; anCamK = 1; anFrom = null; descMs = 0; const T = descFrom === 22 ? DESCENT_MS : SHORT_MS;
+    const descent = tween('descida-f', T, t => { descMs = T * t; });
+    await tween('mergulho', DIVE_MS, t => { introDive = t * t; }); diveRes(); if (id !== entryId) return;
+    introOn = false; introPortal = false; introFase = ''; log({ name: 'boca', t: performance.now() });
+    await descent; if (id !== entryId) return;
     anLand(p, carried);
   }
   /* round E (Task 7): the wheel over the room — two fingers on a touchpad look around (pixels: across turns, along tilts), a pinch
@@ -463,9 +606,9 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     if (!(anMode || introOn || anDark) || !document.documentElement.classList.contains('stage-lock')) return;   // the hat and its dark too
     if (e.target && e.target.closest && e.target.closest('.k-filters')) return;
     e.preventDefault();
-    if (anState === 'galeria') { anHint = false; const w = wheelLook(e);
+    if (anState === 'galeria') { anHint = false; flingF = null; const w = wheelLook(e);   // round F (Task 6): the touchpad takes over from a drag's inertia
       if (w.dfov) { galFov = clamp(camera.fov + w.dfov, 45, 75); galZoom = 1; return; }
-      anYaw += w.dyaw; anPitch = clamp(anPitch + w.dpitch, -20, 20); return; }
+      anYaw += w.dyaw; anPitch = clampPitch(anPitch + w.dpitch); return; }
     if (anState === 'ver') { if (reduced()) return; const w = wheelLook(e); verSway = clamp(verSway + w.dyaw, -8, 8); }
   }, { passive: false });
   /* the gallery: stops at the portals and the oculus; the centred portal lit at 100% playing its clip (a second video: the main
@@ -493,7 +636,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     const ang = portalAngles(); let best = -1, bd = 25;
     ang.forEach((a, k) => { if (!portalIn(k)) return; const d = Math.abs(((anYaw - a) % 360 + 540) % 360 - 180); if (d < bd) { bd = d; best = k; } }); return best;
   }
-  function turnTo(yaw, dur = 700, label = 'roda') { const y0 = anYaw, p0 = anPitch; anCam = 'galeria'; anCamK = 1; if (galZoom > 0) unzoom(); return tween(label, dur, t => { const k = EASE.cam(t); anYaw = lerp(y0, yaw, k); anPitch = lerp(p0, 0, k); }); }
+  function turnTo(yaw, dur = 700, label = 'roda') { flingF = null; const y0 = anYaw, p0 = anPitch; anCam = 'galeria'; anCamK = 1; if (galZoom > 0) unzoom(); return tween(label, dur, t => { const k = EASE.cam(t); anYaw = lerp(y0, yaw, k); anPitch = lerp(p0, 0, k); }); }
   /* C2b · a portal centred (an arrow, Tab, the end of a drag): the camera tilts to its centre and the lens closes (500 ms) until the portal
      fills 30% of the width (65% on a phone); turning again opens it back (300 ms). The lens is worked out from the portal's projected width. */
   let galZoom = 0, galFov = 60;
@@ -517,13 +660,34 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     for (const s of st) for (const w of [-360, 0, 360]) { const a = s + w; if (d > 0 ? a > anYaw + 1 : a < anYaw - 1) if (best == null || (d > 0 ? a < best : a > best)) best = a; }
     return turnTo(best == null ? anYaw : best).then(() => { const k = portalAtYaw(anYaw); return k >= 0 && anState === 'galeria' ? zoomOn(k) : null; });
   }
-  canvas.addEventListener('pointerdown', e => { if (!anMode || anState !== 'galeria') return; anHint = false; if (galZoom > 0) unzoom(); const x0 = e.clientX, y0 = e.clientY, a0 = anYaw, p0 = anPitch; anDragged = false;
-    const mv = ev => { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) anDragged = true; anYaw = a0 - (ev.clientX - x0) / innerWidth * 120; anPitch = Math.max(-20, Math.min(20, p0 + (ev.clientY - y0) / innerHeight * 40)); };
-    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
-      // the end of a drag near a portal (within 25°): it settles on it and the lens closes
-      if (anDragged && anState === 'galeria') { const k = nearestPortal(); if (k >= 0) enqueue(async () => { if (anState !== 'galeria') return; const a = portalAngles()[k], d = ((a - anYaw) % 360 + 540) % 360 - 180; await turnTo(anYaw + d, 300, 'assenta'); await zoomOn(k); }); } };
-    addEventListener('pointermove', mv); addEventListener('pointerup', up); });
-  let filmReads = 0, filmScr = 0;   // tests only (E2): how many times the film has been read; the gloss last given to the room
+  /* round F (F-DESIGN «O olhar em volta», Task 6): a drag never takes hold of a screen — it ends where it is let go (C2b's «settle on the
+     nearest portal and close the lens» is gone: with a mouse or a finger it held the camera on each screen it passed); a quick one goes on a
+     little and slows down (fling, anfie.js: τ 0.35 s, ≤ 1.2 s; none if the hand had stopped). It starts anywhere in the room — the canvas,
+     a screen's name, a hat: a press that does not move (≤ 6 px) is still a click (it chooses); one that moves takes the pointer and turns.
+     One pointer at a time (a second finger is left out). The same 120° a window's width across and along; the gaze to ±89° (clampPitch) */
+  const room = canvas.parentElement, dragHist = [];
+  let dragId = null, flingF = null, flingT0 = 0;
+  // round F (Task 7): the cursor at the left or right edge (a mouse or touchpad, never a finger) turns the 360°, faster nearer the edge,
+  // eased in over 250 ms; never over a control, the menu or the filters, out of the window, mid-drag, in a transition or in reduced motion
+  let edgeX = null, edgeOK = false, edgeK = 0, edgeV = 0;
+  const EDGE_SKIP = 'button, a, input, .k3-portal, .k-filters, .s-hdr', EDGE_IN = 0.25;
+  room.addEventListener('pointerdown', e => {
+    if (!anMode || anState !== 'galeria' || dragId != null) return;
+    const t = e.target; if (t !== canvas && !(t.closest && t.closest('.k3-portal, .k3-hat'))) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (t !== canvas && e.pointerType === 'mouse') e.preventDefault();   // no focus from a press (a name's focus turns the camera to its screen); a click still clicks
+    dragId = e.pointerId; flingF = null; anHint = false; anDragged = false; if (galZoom > 0) unzoom();
+    const x0 = e.clientX, y0 = e.clientY, a0 = anYaw, p0 = anPitch, k = 120 / innerWidth; dragHist.length = 0; dragHist.push([performance.now(), anYaw]);
+    const mv = ev => { if (ev.pointerId !== dragId) return;
+      if (!anDragged && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) { anDragged = true; try { room.setPointerCapture(dragId); } catch (er) {} }
+      if (!anDragged) return;
+      anYaw = a0 - (ev.clientX - x0) * k; anPitch = clampPitch(p0 + (ev.clientY - y0) * k);
+      const now = performance.now(); dragHist.push([now, anYaw]); while (dragHist.length > 2 && now - dragHist[0][0] > 100) dragHist.shift(); };
+    const up = ev => { if (ev.pointerId !== dragId) return; dragId = null; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      if (anDragged && anState === 'galeria' && !reduced() && dragHist.length > 1) { const [ta, ya] = dragHist[0], [tb, yb] = dragHist[dragHist.length - 1];
+        flingF = tb > ta && performance.now() - tb < 80 ? fling((yb - ya) / ((tb - ta) / 1000)) : null; flingT0 = performance.now(); } };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); });
+  let filmReads = 0, filmScr = 0, filmLastNow = 0;   // tests only (E2): how many times the film has been read; the gloss last given to the room
   function readFilm() {          // the 16 × 16 picture's mean, in sRGB and in linear light
     filmReads++; const d = filmCx.getImageData(0, 0, 16, 16).data, m = [0, 0, 0, 0, 0, 0];
     for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) { const v = d[i * 4 + c] / 255; m[c] += v; m[c + 3] += v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }
@@ -544,10 +708,13 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       else try { filmCx.drawImage(src, 0, 0, 16, 16); readFilm(); } catch (e) { anFilm.target = null; }
     }
     const tg = anFilm.target || [0.06, 0.06, 0.06];          // no reading (a tainted canvas): the neutral light of phase B
-    for (let i = 0; i < 3; i++) anFilm[i] += (tg[i] - anFilm[i]) * Math.min(1, 16 / 400);
+    // round F (Task 5): eased over 400 ms of time, not 1/25 of the way a frame — at 165 Hz that was 145 ms, and after the descent (the light
+    // held ~2.5 s, the film on another shot) the gloss stepped 0.005 a frame at the landing
+    const kF = Math.min(1, Math.max(0, now - (filmLastNow || now - 16)) / 400); filmLastNow = now;
+    for (let i = 0; i < 3; i++) anFilm[i] += (tg[i] - anFilm[i]) * kF;
     // the final review of E2: the film's gloss on the room eased as its light is (it jumped in one frame at the first reading)
     const tl0 = anFilm.lin || [0.005, 0.005, 0.005]; if (!anFilm.linS) anFilm.linS = [0.005, 0.005, 0.005];
-    for (let i = 0; i < 3; i++) anFilm.linS[i] += (tl0[i] - anFilm.linS[i]) * Math.min(1, 16 / 400);
+    for (let i = 0; i < 3; i++) anFilm.linS[i] += (tl0[i] - anFilm.linS[i]) * kF;
     const on = screen.visible ? 1 : 0, e = AN.screenMat.uniforms.uEmit.value * on, lin = anFilm.linS;
     AN.setFilm([anFilm[0] * anFilmK * on, anFilm[1] * anFilmK * on, anFilm[2] * anFilmK * on]); AN.setScreen([lin[0] * e, lin[1] * e, lin[2] * e]);
     filmScr = (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]) * e;   // tests only (E2): the film's gloss on the room, its luminance
@@ -620,7 +787,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     });
     const hid = hide.filter(o => o.visible);   // round E: only what is on is hidden, and only that comes back (the beams switched off stay off)
     hid.forEach(o => { o.visible = false; }); const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;
-    renderer.render(scene, camera); const id = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, id);
+    const dm = AN.dim; AN.setDim(1, 1);   // round F (Task 8): the ids at full light (they return early anyway)
+    renderer.render(scene, camera); const id = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, id); AN.setDim(dm.k, dm.hatK);
     renderer.toneMapping = tm; hid.forEach(o => { o.visible = true; }); for (const [o, m, f] of swaps) { if (f) f(); else o.material = m; }
     const names = Object.keys(PAL), pal = names.map(k => PAL[k]);
     const lum = new Float32Array(W * H), cls = new Uint8Array(W * H);   // 0 the room, 1… the palette, 255 an edge between two (left out)
@@ -956,20 +1124,40 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
 
   /* frame loop + the fps guard (below 24 fps for 2 s: the flat version) */
   let slowFor = 0, failed = false, fpsCb = null;
+  // round F (Task 9, GUARDA-PLANO Task 1): the flat version only for a machine that cannot draw the room. Not counted: a frame over 250 ms
+  // (a page held back — a hidden panel, a pause — not a slow card), a page not visible, and the hat until its mouth (the hat and the dive only
+  // compile). The reserve, after the landing, visible and focused: a median frame over 250 ms across 5 s — the machine at 2–5 fps
+  let anLanded = false, resv = [], resvT0 = 0, resvCheck = 0;
+  function slowNow() { if (!failed) { failed = true; fpsCb && fpsCb(); } }
+  function guard(dt, raw, now, still) {
+    const shown = document.visibilityState === 'visible';
+    if (!still && dt > 0 && raw <= 0.25 && shown && !introOn && !anDark) { if (1 / dt < 24) slowFor += dt; else slowFor = Math.max(0, slowFor - dt); if (slowFor > 2) slowNow(); }
+    if (still || !shown || !document.hasFocus() || (anMode && !anLanded) || introOn) { resv.length = 0; resvT0 = 0; return; }
+    if (!resvT0) resvT0 = now; resv.push([now, raw]); while (resv.length && now - resv[0][0] > 5000) resv.shift();
+    if (now - resvT0 < 5000 || now - resvCheck < 250) return; resvCheck = now;
+    const d = resv.map(q => q[1]).sort((a, b) => a - b); if (d[d.length >> 1] > 0.25) slowNow();
+  }
   // round D, the owner's option (b): the amphitheatre goes light when the GPU cannot keep up — 2 s of frames under 50 fps, counted from
   // the entry into Work (round D3b; under the veil too), single hitches over 250 ms (the warm-up's compiles) left out — and stays light
   // for the visit: level 1, the trees out of the water's mirror and 0.75 of the resolution; still slow 2 s more, level 2, 0.6 (the text is
   // HTML: it stays sharp) — anLean, lowFor, anCountFrom, LEAN_RES
+  setHeavy(() => active && anMode && !introOn);   // round F (Task 10): the room being drawn is not a light moment for the cadence
   onFrame((dt, now) => {
     if (!active) return;
     tick();
-    if (introOn) { runTweens(now); introFrame(); renderer.render(introScene, introCam); return; }   // round E: the hat and the dive, before the room
+    if (introOn) { runTweens(now); if (!introReady) return; introFrame();   // round E: the hat and the dive, before the room (round F: once its programs have linked)
+      if (!waitLogged && entryWait()) { waitLogged = true; log({ name: 'espera', t: performance.now() }); }   // round F: the «Loading» seen
+      if (!introPortal || !anMode || !AN) { renderer.render(introScene, introCam); return; } }   // round F: the mouth open — the room first (below), then the hat over it
     const still = reduced();
     cam.x = damp(cam.x, still ? 0 : pointer.x * CAM.sway.x, 2.6, dt); cam.y = damp(cam.y, still ? 0 : -pointer.y * CAM.sway.y, 2.6, dt);
     if (camBackT >= 0) { /* the approach after a swap returns over 800 ms */ }
     if (anMode && AN) {
       if (anSlowTest) { const t0 = performance.now(); while (performance.now() - t0 < anSlowTest); }
       runTweens(now); AN.freeze(reduced() || anStill);
+      if (flingF) { if (anState !== 'galeria' || dragId != null) flingF = null; else { const v = flingF((now - flingT0) / 1000); if (!v) flingF = null; else anYaw += v * dt; } }   // round F (Task 6): the drag's inertia
+      { const eT = edgeOK && anState === 'galeria' && dragId == null && !busy() && !reduced() && document.documentElement.classList.contains('stage-lock') ? edgeTurn(edgeX, innerWidth) : 0;   // round F (Task 7): the edges
+        if (!eT) { edgeK = 0; edgeV = 0; } else { anHint = false; if (galZoom > 0) { edgeK = 0; edgeV = 0; unzoom(); } else { edgeK = Math.min(1, edgeK + dt / EDGE_IN); const e = edgeK * edgeK * (3 - 2 * edgeK); edgeV = eT * e; anYaw += edgeV * dt; } } }
+      dimFrame();   // round F (Task 8): the room dims around the big screen, with the camera
       if (verSway) verSway = Math.abs(verSway) < 0.01 || anState !== 'ver' ? 0 : damp(verSway, 0, 5, dt);   // round E: the sway goes back to the centre
       const P = anPose(); let pos = P.pos, look = P.look, fov = P.fov;
       if (anFrom && anCamK < 1) { const k = EASE.cam(anCamK); pos = anFrom.pos.clone().lerp(P.pos, k); look = anFrom.look.clone().lerp(P.look, k); fov = lerp(anFrom.fov, P.fov, k);
@@ -979,7 +1167,9 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       camera.lookAt(look);
       if (anState === 'galeria') setPortalFocus(nearestPortal());
       AN.tick(now / 1000); sampleFilm(now); AN.setViewport(renderer.getContext().drawingBufferHeight, renderer.getPixelRatio());
-      if (anLean < 2 && now > anCountFrom && dt > 0 && dt < 0.25) lowFor = 1 / dt < 50 ? lowFor + dt : Math.max(0, lowFor - dt);
+      // round F (Task 10): the limit is min(50, 0.8 × the display's cadence) — a 30 Hz display is not slow at 30 fps (24 then; 48 at 60 Hz)
+      const leanLim = frameStats.cad ? Math.min(50, 0.8 * frameStats.cad) : 50;
+      if (anLean < 2 && now > anCountFrom && dt > 0 && dt < 0.25) lowFor = 1 / dt < leanLim ? lowFor + dt : Math.max(0, lowFor - dt);
       if (anLean < 2 && (lowFor > 2 || anLeanNow)) { anLean++; lowFor = 0; anCountFrom = now + 500; if (AN.lean) AN.lean(true);   // the switch's own frame not counted
         setRes(); AN.setViewport(renderer.getContext().drawingBufferHeight, renderer.getPixelRatio());   // D3: only the resolution — frame() would put the lens at rest mid-journey
         log({ name: 'anfi-leve', nivel: anLean, fps: Math.round(1 / dt), ...(anLeanNow ? { motivo: 'teste' } : {}) }); anLeanNow = false; }
@@ -1021,8 +1211,11 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     }
     dustMat.uniforms.uT.value = now / 1000;
     renderer.render(scene, camera);
+    if (introOn && introPortal) {   // round F: the hat over the room — the depth cleared, the dark everywhere but in the mouth (introBg), the hat
+      const ac = renderer.autoClear; renderer.autoClear = false; renderer.clearDepth(); introScene.background = null; introBg.visible = true;
+      renderer.render(introScene, introCam); introScene.background = BG_COL; introBg.visible = false; renderer.autoClear = ac; }
     if (anDark) renderer.clear();   // round E: the hat's dark — the room drawn (its shaders warm, the guard measures it) but not shown
-    if (!still && dt > 0) { if (1 / dt < 24) slowFor += dt; else slowFor = Math.max(0, slowFor - dt); if (slowFor > 2 && !failed) { failed = true; fpsCb && fpsCb(); } }
+    guard(dt, frameStats.raw || dt, now, still);
   });
 
   return {
@@ -1048,37 +1241,35 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
         // main thread within a few hundred ms, and that work, landing as the hat began to appear, stopped its first frame for ~145 ms
         // E3 (the final review, C1): the hat shown is the model's (cleaned, with its cut line), not the lathe drawn while it loads — the page's
         // veil waits for it too (≤ 1 500 ms; 79 KB, from the cache a few ms; the lathe only if it fails), then the hat is set up again
-        if (first) { anState = 'entrada'; setRes(); introSetup(); introOn = true;
+        // round F (Task 3): the tests' tune for this entry (M.entryTune: noParallel); the hat's own programs compiled first,
+        // under the page's veil (in the throwaway test its outline waited 163 ms behind the room's); without background compiling, the room
+        // is made ready under the veil too, before the hat appears (F-DESIGN: a still wait rather than a hat that freezes)
+        const tune = (window.__mock && window.__mock.entryTune) || {}; if (tune.noParallel != null) noParallel = !!tune.noParallel;
+        let hatReady = Promise.resolve(), veilRes = () => {}; const underVeil = first && !parallelOK(), veilPart = new Promise(r => { veilRes = r; });
+        if (first) { anState = 'entrada'; setRes(); introSetup(); introOn = true; introFase = ''; introPortal = false; introSpin = !underVeil ? performance.now() : 0;   // round F (Task 4): the room made ready with the hat in view
           const model = hatRaw ? Promise.resolve() : Promise.race([hatLoad, new Promise(r => setTimeout(r, 1500))]).then(() => { if (id === entryId && hatRaw && !introModel) introSetup(); });
-          Promise.all([model, Promise.race([ensureAnfi(), new Promise(r => setTimeout(r, 400))])]).then(() => requestAnimationFrame(() => requestAnimationFrame(readyRes))); enqueue(() => anEntry(id, p, carried, gate, roomReady, diveRes)); }
+          // the hat is drawn only once its programs have linked (drawn before, each first draw waited 13–33 ms for them); its first two
+          // frames under the veil take ANGLE's draw-time costs. With the hat in view while the room gets ready, the veil also waits (≤ 1 000 ms
+          // from here) for prepareRoom's first, hidden part
+          introReady = false; hatReady = model.then(() => { introBg.visible = true; const c = renderer.compileAsync(introScene, introCam); introBg.visible = false; return c; }).catch(() => {}).then(() => { if (id === entryId) introReady = true; });   // round F: the open mouth's dark quad too
+          Promise.resolve(gate).then(() => { if (id === entryId) log({ name: 'cartola-a-vista', t: performance.now() }); });
+          Promise.all([hatReady, Promise.race([introSpin ? veilPart : ensureAnfi(), new Promise(r => setTimeout(r, introSpin ? 1000 : 400))]), underVeil ? roomReady : null]).then(() => requestAnimationFrame(() => requestAnimationFrame(readyRes))); enqueue(() => anEntry(id, p, carried, gate, roomReady, diveRes)); }
         const go = async () => {
           if (id !== entryId) return;
           // round D3 (point 3, the creative chat's proposal): a narrow touch screen — a phone, whose GPU no desk test stands for — starts
           // light (level 1); the guard may still take it to level 2. A narrow desk window does not (no touch).
           if (anLean < 1 && isPhone() && (matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0)) { anLean = 1; if (AN.lean) AN.lean(true); log({ name: 'anfi-leve', nivel: 1, motivo: 'telemovel' }); }
-          anCam = rm ? 'galeria' : 'descida'; descMs = first && !carried ? 0 : LAST_JUMP_MS; anCamK = 1; anFrom = null; anYaw = 0; anPitch = 0; galZoom = 0;
+          anCam = rm ? 'galeria' : 'descida'; descMs = 0; descFrom = first && !carried ? 22 : SHORT_FROM; anCamK = 1; anFrom = null; anYaw = 0; anPitch = 0; galZoom = 0;
           setAnfi(true); AN.freeze(rm); frame(); projects.forEach(posterOf); silk.visible = false; silkC.visible = false; setPortalFocus(-1); AN.setMix(1); AN.setStrandFlash(0);
           // the first work already playing on the screen when we land; a work brought by the page comes out of a hat (the screen empty till then)
           if (carried) { cur = null; shown.op = 0; } else { show(p); index = list.indexOf(p); shown.pos.copy(SCREEN.c); shown.scale = 1; shown.op = 1; }
-          try { renderer.compile(scene, camera); } catch (e) {}
           if (first) {
-            // every shader ready before the descent's first frame: compiled, then one real frame drawn with what will show (the silk, the
-            // screen, the motes) — the water's mirror compiles its own variants in it (round D review). In the first entry all of this
-            // runs in the hat's dark: go waits for the dive's end (below)
-            const sv = screen.visible; silkC.visible = true; screen.visible = true; burst.visible = true;
-            try { if (renderer.compileAsync) await renderer.compileAsync(scene, camera);
-              if (AN.mirrorTarget) { const rt = renderer.getRenderTarget(); renderer.setRenderTarget(AN.mirrorTarget()); renderer.compile(scene, camera); renderer.setRenderTarget(rt); }
-              renderer.render(scene, camera); } catch (e) {}
-            silkC.visible = false; screen.visible = sv; burst.visible = false; log({ name: 'compilado', programas: renderer.info.programs.length });
-            // the film too: playing, its first frame already on the GPU (it cost 176 ms in view) — at most 2.5 s
-            if (!carried) await new Promise(res => { if (!video.paused && video.readyState >= 2) return res(); const to = setTimeout(res, 2500); video.addEventListener('playing', () => { clearTimeout(to); res(); }, { once: true }); });
-            try { vtex.needsUpdate = true; renderer.initTexture(vtex); } catch (e) {} log({ name: 'filme-pronto', readyState: video.readyState });
-            // the final review of E2: the film's light read once here, in the dark (its wait for the GPU hidden), so the room lands in it —
-            // not in the neutral light that the first reading after the landing then changed
-            if (!carried) { const src = screenMat.map === vtex ? video : posterTex.image;
-              try { if (src && (src.videoWidth || src.width)) { filmCx.clearRect(0, 0, 16, 16); filmCx.drawImage(src, 0, 0, 16, 16); readFilm(); for (let i = 0; i < 3; i++) anFilm[i] = anFilm.target[i]; anFilm.linS = anFilm.lin.slice(); } } catch (e) {} }
+            // every shader ready before the descent's first frame (round F, Task 3: prepareRoom) — in pieces with the hat in view, at once
+            // when hidden (the hat's dark, the page's veil)
+            await prepareRoom(id, { sliced: !!introSpin, carried, veilRes }); if (id !== entryId) return;
             roomRes(); return;
           }
+          try { renderer.compile(scene, camera); } catch (e) {}
           // a later entry: the page's veil, then the last jump (800 ms); reduced motion: the 360° at once, under the page's fade
           if (rm) { anLand(p, carried); requestAnimationFrame(() => requestAnimationFrame(readyRes)); return; }
           anState = 'entrada'; requestAnimationFrame(() => requestAnimationFrame(readyRes));
@@ -1086,7 +1277,9 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
         };
         // round E: in the first entry the room is made ready only once the dive has ended, in the dark it hides in — compiled while the hat
         // was in view (even compileAsync builds its programs on the main thread), it stopped frames of the hat for 160–460 ms
-        const start = () => first ? diveDone.then(go) : go();
+        // round F (Task 3): with the hat in view the room gets ready at once, once the hat's own programs are; with no background
+        // compiling, at once too, under the page's veil
+        const start = () => first ? (introSpin ? hatReady.then(go) : underVeil ? go() : diveDone.then(go)) : go();
         if (AN) start(); else { if (!first) shown.op = 0; ensureAnfi().then(a => { if (a && active) start(); }); }
         return;
       }
@@ -1106,7 +1299,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       enqueue(() => outOfHat(list.indexOf(p), p));
       if (want) enqueue(() => descend());
     },
-    leave() { active = false; ++entryId; introOn = false; anDark = false; video.pause(); pvideo.pause(); finishTweens(); },
+    leave() { active = false; ++entryId; introOn = false; anDark = false; anLanded = false; video.pause(); pvideo.pause(); finishTweens(); },
     // arrows, keys, swipe: the silk; a request made mid-trick waits its turn
     // round E: in «ver» the cloth silk out of a hat drawn by lot
     // the final review: the amphitheatre decides when the arrow's turn comes, not when it is pressed — the 360° turns, «ver» swaps with the
@@ -1183,15 +1376,16 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     focusedPortal() { return anPortal; },
     portalAt(x, y) { if (!AN) return -1; const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera); const hit = ray.intersectObjects(AN.posters, false)[0], k = hit ? AN.posters.indexOf(hit.object) : -1; return k >= 0 && portalIn(k) ? k : -1; },   // a filtered-out portal takes no click
     portalPoints() { if (!AN) return []; const d = new THREE.Vector3(); camera.getWorldDirection(d); return AN.posters.map((o, k) => { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); const w = o.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(o.matrixWorld);   /* its vertices are in world space */ const front = w.clone().sub(camera.position).dot(d) > 0.5, q = this.project(w);
-      const ang = portalAngles()[k], side = ((ang - anYaw) % 360 + 540) % 360 - 180;
+      const ang = portalAngles()[k], side = ((ang - anYaw) % 360 + 540) % 360 - 180, rel = w.clone().sub(camera.position), alto = Math.abs(THREE.MathUtils.radToDeg(Math.atan2(rel.y, Math.hypot(rel.x, rel.z))) - anPitch) > camera.fov / 2;   // round F: out of the frame along
       const box = front ? portalBoxPx(k) : null;
-      return { x: q.x, y: q.y, bottom: box ? box.bottom : q.y, on: front && q.x > 0 && q.x < innerWidth && q.y > 0 && q.y < innerHeight, side, focus: k === anPortal, project: projects[k % projects.length].title, inList: portalIn(k) }; }); },
+      return { x: q.x, y: q.y, bottom: box ? box.bottom : q.y, on: front && q.x > 0 && q.x < innerWidth && q.y > 0 && q.y < innerHeight, side, alto, focus: k === anPortal, project: projects[k % projects.length].title, inList: portalIn(k) }; }); },
     turnToPortal(k) { const a = portalAngles()[k]; if (a == null || anState !== 'galeria' || !portalIn(k)) return; const d = ((a - anYaw) % 360 + 540) % 360 - 180; if (Math.abs(d) > 2 || galZoom < 1) enqueue(async () => { if (anState !== 'galeria') return; if (Math.abs(d) > 2) await turnTo(anYaw + d); await zoomOn(k); }); },
     portalBox(k) { return AN ? portalBoxPx(k) : null; }, get galZoom() { return galZoom; },
     get dragged() { return anDragged; },
+    get anfiPitch() { return +anPitch.toFixed(3); }, portalAngles() { return AN ? portalAngles() : []; },   // round F (Task 6, tests): the gaze's tilt; each screen's yaw
     get anfi() { return { mode: anMode, loaded: !!AN, cam: anCam, state: anState, fov: +camera.fov.toFixed(1), yaw: +anYaw.toFixed(1), portal: anPortal, uT: AN ? +AN.U.uT.value.toFixed(3) : null, mix: AN ? AN.mix : null, loadMs: AN ? AN.loadMs : null, readyMs: AN ? AN.readyMs : null, triangles: AN ? AN.triangles : null, film: anFilm.slice(0, 3), leve: anLean }; },
     anfiCam(n) {   // mockup bar and tests: a place at once (the entry cut short)
-      ++entryId; introOn = false; anDark = false; anDarkSince = 0; anTextIn = true; finishTweens(); queue.length = 0; tl.render = null; running = false; hats.forEach(h => { h.userData.tilt = 0; h.userData.trick = 0; });   // a trick cut short: its hat at rest
+      ++entryId; introOn = false; anDark = false; anDarkSince = 0; anTextIn = true; flingF = null; finishTweens(); queue.length = 0; tl.render = null; running = false; hats.forEach(h => { h.userData.tilt = 0; h.userData.trick = 0; });   // a trick cut short: its hat at rest
       anCam = n || { chegada: 'lugar', lugar: 'galeria', galeria: 'ver', ver: 'chegada' }[anCam] || 'galeria'; anCamK = 1; anFrom = null; galZoom = 0;   // the final review: «ver» in the cycle; from the descent (or anything else) to the 360°
       if (anCam === 'galeria') anState = 'galeria'; else { if (anState === 'galeria' || anState === 'escolha') galleryOff(); anState = anCam === 'ver' ? 'ver' : 'lugar'; }
       if (anMode) frame(); return anCam; },
@@ -1199,6 +1393,16 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     get anfiIntro() { return introOn; },
     get anfiIntroModel() { return { modelo: introModel, casco: introHull.visible, aparece: +introAppear.toFixed(2) }; },   // tests only (E3, the final review C1): the hat on show     // round E: the hat and the dive are on (the page lifts its veil on them at once)
     get anfiDarkFor() { return anDark ? performance.now() - anDarkSince : 0; },   // round E: how long the hat's dark has lasted (the waiting sign after 1 s)
+    get anfiWait() { return entryWait() || (anDark && performance.now() - anDarkSince > 1000); },   // round F: the «Loading» — the hat waiting 3 s for the room, or the dark for 1 s
+    // tests only (round F, Task 4): the entry held at an instant — the hat's glide, its wait, its turn, its dive (the room made ready), or
+    // the descent at k of DESCENT_MS; and the hat's pose now (its middle on screen, 0–1 from the left and the top; its turn and spin, °)
+    anfiEntryHold(fase, k = 0) { ++entryId; finishTweens(); queue.length = 0; running = false; anDark = false;
+      if (fase === 'descida') { introOn = false; introPortal = false; introFase = ''; anState = 'entrada'; anCam = 'descida'; anCamK = 1; anFrom = null; descMs = k * DESCENT_MS; descFrom = 22; if (anMode) frame(); return; }
+      setRes(); introSetup(); introOn = true; introReady = true; introAppear = 1; introFase = fase; introHoldT = fase === 'espera' ? 1400 + k * 3000 : 1400;
+      glideK = fase === 'deslize' ? k : 1; introTurn = fase === 'viragem' ? k : fase === 'mergulho' ? 1 : 0; introDive = fase === 'mergulho' ? k * k : 0; introWaitK = fase === 'espera' ? 1 : 0;
+      introPortal = fase === 'viragem' || fase === 'mergulho'; anState = 'entrada'; anCam = 'descida'; anCamK = 1; anFrom = null; descMs = fase === 'mergulho' ? k * DIVE_MS : 0; descFrom = 22; if (anMode) frame(); },
+    anfiIntroPose() { hatAxis.set(0, 1, 0).applyQuaternion(introPivot.quaternion).multiplyScalar(0.225).add(introPivot.position).project(introCam);
+      return { fase: introFase, x: +((hatAxis.x + 1) / 2).toFixed(5), y: +((1 - hatAxis.y) / 2).toFixed(5), rot: +(90 * (1 - EASE.between(introTurn)) + THREE.MathUtils.radToDeg(introSpinA)).toFixed(4), camZ: +introCam.position.z.toFixed(5) }; },
     get anfiHint() { return anHint && anState === 'galeria'; },                    // round E: the landing's hint, until the first move
     // tests only (round E, the proofs): the entry held at an instant — the hat (appear 0–1, dive 0–1), or the descent at «ms» (0–2 400);
     // null gives the frame back to the room
@@ -1210,8 +1414,11 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     // luma, 0–1), the red pixels outside the lining (1 px of margin), and the angle (°) between the mouth's normal and the way to the camera
     anfiIntroRim(k, p, col, w) { if (k != null) { rimSet = k; introMat.uniforms.uRimK.value = k; } if (p != null) introMat.uniforms.uRimP.value = p; if (col != null) hullCol = col; if (w != null) hullW = w; return [introMat.uniforms.uRimK.value, introMat.uniforms.uRimP.value, introHullMat.uniforms.uCol.value, hullW]; },   // tests only (E3): the cut line's strength and power
     anfiIntroMeasure(ms) {
-      const was = [introAppear, introDive, introOn, introTurn];
-      introSetup(); introAt(ms); introDive = 0; introFrame(); introScene.updateMatrixWorld(true);
+      const was = [introAppear, introDive, introOn, introTurn, glideK, introHoldT, introFase, introWaitK];
+      introSetup();
+      if (ms && typeof ms === 'object') { introAppear = 1; introHoldT = 1400; introFase = ms.fase; glideK = ms.fase === 'deslize' ? ms.k : 1; introTurn = ms.fase === 'viragem' ? ms.k : ms.fase === 'mergulho' ? 1 : 0; introDive = ms.fase === 'mergulho' ? ms.k * ms.k : 0; introWaitK = 0; }   // round F: { fase, k }
+      else { introAt(ms); introDive = 0; introHoldT = 1400; }
+      introFrame(); introScene.updateMatrixWorld(true);
       const W = renderer.domElement.width, H = renderer.domElement.height;
       // E3: the colours drawn twice — as in E2 (px, its measures), and with 4× multisampling as on screen (pm: a crack under a pixel shows only
       // there; the cut line, the lines and seams); the id pass without (no blends)
@@ -1225,7 +1432,13 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
         if (r >= 2 * g && r >= 2 * b && r >= 40) { let near = false; for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) if (isLin(i + dy * W + dx)) { near = true; break; } if (!near) red++; } }
       const m = new THREE.Vector3(), nrm = new THREE.Vector3(0, -1, 0).transformDirection(introHat.matrixWorld); introPivot.getWorldPosition(m);
       const ang = THREE.MathUtils.radToDeg(nrm.angleTo(introCam.position.clone().sub(m)));
-      [introAppear, introDive, introOn, introTurn] = was;
+      // round F: the mouth — the room's share of its opening (the disc's pixels in an id pass, over the opening's own disc's), the band
+      discMat.colorWrite = true; discMat.uniforms.uId.value = 1; introMat.uniforms.uIdMode.value = 1; introHullMat.uniforms.uIdMode.value = 1; const idD = read(introRT);
+      discMat.colorWrite = false; discMat.uniforms.uId.value = 0; introMat.uniforms.uIdMode.value = 0; introHullMat.uniforms.uIdMode.value = 0;
+      introCam.layers.set(30); const ref = read(introRT); introCam.layers.set(0);
+      let discPx = 0, refPx = 0; for (let i = 0; i < W * H; i++) { if (idD[i * 4] > 200 && idD[i * 4 + 1] > 200 && idD[i * 4 + 2] > 200) discPx++; if (ref[i * 4] > 200 && ref[i * 4 + 1] > 200 && ref[i * 4 + 2] > 200) refPx++; }
+      const bocaSala = refPx ? +(Math.min(1, discPx / refPx)).toFixed(3) : 0;
+      [introAppear, introDive, introOn, introTurn, glideK, introHoldT, introFase, introWaitK] = was;
       // E3 (point 4): the hat in the frame (its box's margins, a share of each side); the cut line (the felt's pixels with the background
       // within 1 px: median luma, 95th percentile of the saturation; the felt's pixels at ≥ 0.15 farther than 3 px from it); the lines and
       // seams (a felt or lining pixel ≥ 5 px from any edge between ids or with the background, lighter or darker than both pixels 2 px away
@@ -1265,8 +1478,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       const nitidez = { topo: width(0, Math.round(col.length * 0.15)), fita: width(Math.round(col.length * 0.55), Math.round(col.length * 0.97)), colunaPx: col.length };
       return { abaMediana: med(brim), feltroMediana: med(felt), abaPx: brimPx, vermelhoForaDoForro: red, angBoca: +ang.toFixed(1),
         margem, recorte: { mediana: pct(corte, 0.5), sat95: pct(sat, 0.95), px: corte.length, claroLonge: feltN ? +(claroLonge / feltN).toFixed(4) : null, longe },
-        tracos: { sombra, lascas, interior: inner, amostra }, nitidez }; },
-    anfiDescentAt(ms) { ++entryId; introOn = false; anDark = false; finishTweens(); queue.length = 0; running = false; anState = 'entrada'; anCam = 'descida'; anCamK = 1; anFrom = null; descMs = ms; if (anMode) frame(); },
+        tracos: { sombra, lascas, interior: inner, amostra }, nitidez, bocaSala, bocaPx: refPx, faixa: BAND }; },
+    anfiDescentAt(ms) { ++entryId; introOn = false; anDark = false; finishTweens(); queue.length = 0; running = false; anState = 'entrada'; anCam = 'descida'; anCamK = 1; anFrom = null; descMs = ms; descFrom = 22; if (anMode) frame(); },
     // tests only (round E, Task 8): the same frame with the sunbeams on and off — the warm share (hue 20–50°, saturation > 0.3, not dark)
     // of the forest and the sky in the frame's upper half (the shell's lit wood, warm already, would hide them), and how much of the screen
     // they change (it must be none)
@@ -1343,14 +1556,35 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       let d = 0; for (let i = 0; i < a.cloth.pos.length; i++) d = Math.max(d, Math.abs(a.cloth.pos[i] - b.cloth.pos[i])); return { desvio: +d.toExponential(2), ms: [+a.ms.toFixed(2), +b.ms.toFixed(2)] }; },
     // tests only: tune the amphitheatre's live values against the B2 renders (screen emission, film factor, the hats' lights)
     anfiTune(o = {}) { if (o.slowMs != null) { anSlowTest = o.slowMs; return { slowMs: anSlowTest }; }   // D3b: also before the amphitheatre has loaded
+      if (o.noParallel != null) { noParallel = !!o.noParallel; return { noParallel, paralelo: parallelOK() }; }   // round F, Task 3 (tests)
       if (o.silkSeed !== undefined) { silkSeedT = o.silkSeed; return { silkSeed: silkSeedT }; }          // round E: the silk's seed (null: a new one each swap)
       if (!AN) return null;
+      if (o.dimVer != null) { DIM_VER = o.dimVer; dimFrame(); return { dim: AN.dim }; }   // round F (Task 8): the room's light in «ver» (the owner chooses)
       if (o.leanNow) { anLeanNow = true; return { leanNow: true, nivel: anLean }; }                       // D3: the light mode's switch, on demand
       if (o.moveTo) { camTo(o.moveTo, o.ms || 1500, 'teste-' + o.moveTo); return { moveTo: o.moveTo }; }   // D3: a journey to switch in the middle of
       if (AN.tune && ['sunK', 'treeSun', 'treeAmb', 'shaftK', 'back', 'rim', 'a2c', 'beams', 'beamK'].some(k => k in o)) return AN.tune(o);   /* round D's knobs: no side effects (a null only reads them) */ if (o.emit != null) AN.screenMat.uniforms.uEmit.value = o.emit; if (o.filmK != null) anFilmK = o.filmK; for (const k of ['key', 'fill', 'amb']) if (o[k] != null) AN_LIGHT[k] = o[k]; setAnfi(anMode); return { emit: AN.screenMat.uniforms.uEmit.value, filmK: anFilmK, ...AN_LIGHT }; },
     anfiFilmK(k) { if (k != null) anFilmK = k; return anFilmK; },
     anfiMix(k) { if (AN && k != null) AN.setMix(k); return AN ? AN.mix : null; },
-    anfiYaw(y, p = 0) { anYaw = y; anPitch = p; },
+    anfiYaw(y, p = 0) { flingF = null; anYaw = y; anPitch = p; },   // round F (Task 6): the camera set at once also ends a drag's inertia
+    // final review: armed only by a move with no button held — a drag let go inside the band leaves it off until the hand moves again
+    edgeAt(x, alvo, buttons = 0) { edgeX = x; edgeOK = x != null && !buttons && x >= 0 && x <= innerWidth && !(alvo && alvo.closest && alvo.closest(EDGE_SKIP)); },   // round F (Task 7): from work3d on every mouse move (x null: out of the window, or not a mouse)
+    get anfiCad() { return frameStats.cad; },   // round F (Task 10), tests: the display's cadence (Hz)
+    get anfiEdge() { return edgeV; },   // tests: the edge speed applied this frame (°/s)
+    get anfiDim() { return AN && AN.dim ? { ...AN.dim, to: anCam, cam: anFrom && anCamK < 1 ? EASE.cam(anCamK) : 1 } : null; },   // round F (Task 8), tests: the factor, where the camera is going and how far it has got
+    // round F (Task 8), tests: the room's mean luminance outside the screen, and a checksum of the film's own pixels — its inside, more
+    // than 4 px from any other class (along an edge a hat or the frame blends into the film's pixel, and the hats dim)
+    anfiDimProbe() {
+      const m = measureAnfi(), cls = m._cls, lum = m._lum, px = m._px, W = m.w, H = m.h, r = this.screenRect(), k = W / innerWidth, T = m._names.indexOf('tela') + 1, R = 4;
+      const rowNear = new Uint8Array(W * H), near = new Uint8Array(W * H);   // a non-film pixel within R, along the row, then down the column
+      for (let y = 0; y < H; y++) { let last = -1e9; for (let x = 0; x < W; x++) { if (cls[y * W + x] !== T) last = x; if (x - last <= R) rowNear[y * W + x] = 1; }
+        last = 1e9; for (let x = W - 1; x >= 0; x--) { if (cls[y * W + x] !== T) last = x; if (last - x <= R) rowNear[y * W + x] = 1; } }
+      for (let x = 0; x < W; x++) { let last = -1e9; for (let y = 0; y < H; y++) { if (rowNear[y * W + x]) last = y; if (y - last <= R) near[y * W + x] = 1; }
+        last = 1e9; for (let y = H - 1; y >= 0; y--) { if (rowNear[y * W + x]) last = y; if (last - y <= R) near[y * W + x] = 1; } }
+      const x0 = r.left * k, x1 = r.right * k, y0 = H - r.bottom * k, y1 = H - r.top * k; let s = 0, n = 0, h = 2166136261, tn = 0, te = 0;
+      for (let i = 0; i < W * H; i++) { const c = cls[i]; if (c === T) { if (near[i]) { te++; continue; } tn++; for (let j = 0; j < 3; j++) h = Math.imul(h ^ px[i * 4 + j], 16777619) >>> 0; continue; }
+        if (c !== 0) continue; const x = i % W, y = (i - x) / W; if (x >= x0 && x <= x1 && y >= y0 && y <= y1) continue; s += lum[i]; n++; }
+      const A = m._names.indexOf('agua') + 1; let aw = 0, an = 0; for (let i = 0; i < W * H; i++) if (cls[i] === A) { aw += lum[i]; an++; }   // the water (final review)
+      return { sala: n ? +(s / n).toFixed(5) : null, salaPx: n, telaN: tn, telaBorda: te, telaHash: h, agua: an ? +(aw / an).toFixed(5) : null, aguaPx: an }; },
     // tests only: a frame of a clip held on the screen, or no screen at all (the arrival in «aberto»)
     anfiFrame(o) {
       if (o === 'none') { anNoScreen = true; return Promise.resolve(); }
@@ -1460,7 +1694,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     // tests only: hold a framing and a light (camT 0 «à porta» → 1 «no lugar»; light 0 «sala acesa» → 1 «espetáculo»; open 0 → 1)
     hold(o = {}) { if (o.camT != null) camT = o.camT; if (o.light != null) setLight(o.light); if (o.open != null) { curtainK = 1 - o.open; setCurtains(curtainK); } if (o.caseK != null) caseK = o.caseK; if (o.poster) { video.pause(); screenMat.map = posterTex; reflMat.uniforms.map.value = posterTex; screenMat.needsUpdate = true; } },
     seatTops() { return rows.map(r => [r[0], r[1]]); },
-    stats() { return { silkSwapMs: SILK_SWAP_MS, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length, filmReads, filme: { lido: !!anFilm.lin, brilho: +filmScr.toFixed(5) }, pr: renderer.getPixelRatio(),
+    stats() { return { prep: prepStats, silkSwapMs: SILK_SWAP_MS, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length, filmReads, filme: { lido: !!anFilm.lin, brilho: +filmScr.toFixed(5) }, pr: renderer.getPixelRatio(),
       silkCount: (silk.visible ? 1 : 0) + (silkC.visible ? 1 : 0), silkMs: +silkMsAvg.toFixed(3) }; },   // round E: silks in this frame; the cloth's simulation per frame (ms, averaged)
     video
   };

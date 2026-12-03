@@ -9,7 +9,7 @@ import { createStage } from './stage.js';
 import { createWalk } from './walk.js';
 import { createWorkPage } from './work3d.js';
 import { loadTheatre } from './theatre3d.js';
-import { loadAnfi } from './anfi3d.js';
+import { prefetchAnfi, anfiLoaded } from './anfi3d.js';
 import { createHome } from './home.js';
 
 const M = window.__mock = window.__mock || { log: [] };
@@ -33,7 +33,7 @@ function show(name, opts = {}) {
   if (!opts.keepDoor) door.hidden = true;
   for (const k in views) views[k].hidden = k !== name;
   document.documentElement.dataset.view = name;
-  view = name; M.view = name;
+  view = name; M.view = name; M.viewAt = performance.now();
   const h = name === 'home' && opts.section ? opts.section : name;
   if (location.hash.slice(1) !== h) { settingHash = true; location.hash = h; }
   canvas.hidden = hat.kind === 'img';
@@ -232,8 +232,31 @@ hat = hatProxy();
 const walkStage = createStage($('.w-stagebg'), $('.w-stagefg'), { projects: PROJECTS.filter(p => p.walk), mode: 'walk', hat, reduced, onCase: i => go('work', { project: i }) });
 walk = createWalk(views.walkthrough, { hat, stage: walkStage, canvas, reduced, go, hatReady: () => hat.kind !== 'pending', hatProgress: () => hatP });
 work = createWorkPage(views.work, { hat, canvas, reduced, go, no3D: () => no3D, theatreOn: () => stage === 'theatre', anfiOn: () => stage === 'anfi' });
-// the chosen stage downloads in the background, after the page has settled
-setTimeout(() => (stage === 'anfi' ? new Promise(r => (window.requestIdleCallback || setTimeout)(r)).then(loadAnfi) : stage === 'theatre' ? loadTheatre() : Promise.resolve()).catch(() => {}), 1500);
+// the chosen stage downloads in the background, after the page has settled. Round F (F-DESIGN «Antes do Work»), the amphitheatre: only
+// downloaded, never read before Work (anfi3d.js prefetchAnfi); once the view has stood still ~2 s with the hat in, in an idle moment; on
+// the door and in the walkthrough only once the walkthrough's film is all in (or has ended); never with saveData, reduced data or «No 3D»
+M.prefetch = { estado: 'espera' }; M.anfiLoaded = anfiLoaded;
+function prefetchWhenSettled() {
+  const skip = motivo => { M.prefetch = { estado: 'saltado', motivo }; };
+  const fv = document.querySelector('.w-film-v');
+  const filmIn = () => !fv || !fv.getAttribute('src') || fv.ended || (fv.duration > 0 && fv.buffered.length > 0 && fv.buffered.end(fv.buffered.length - 1) >= fv.duration - 0.5);
+  (function tick() {
+    if (M.prefetch.estado !== 'espera') return;
+    if (stage !== 'anfi') return skip('palco');
+    if (navigator.connection && navigator.connection.saveData) return skip('saveData');
+    if (matchMedia('(prefers-reduced-data: reduce)').matches) return skip('reduced-data');
+    if (no3D) return skip('no3D');
+    if (M.view === 'work') return skip('work');   // the room loads itself on entering
+    const now = performance.now(), intro = M.view === 'door' || M.view === 'walkthrough';
+    if (!M.ready || now - M.hatReadyAt < 2000 || now - (M.viewAt || 0) < 2000 || (intro && !filmIn())) return setTimeout(tick, 400);
+    (window.requestIdleCallback || setTimeout)(() => {
+      if (M.prefetch.estado !== 'espera' || no3D || M.view === 'work') return tick();
+      M.prefetch = { estado: 'a-descarregar', t0: performance.now() };
+      prefetchAnfi().then(r => { M.prefetch = { ...M.prefetch, estado: 'feito', t1: performance.now(), ...r }; }, e => { M.prefetch = { estado: 'falhou', motivo: String(e) }; });
+    }, { timeout: 3000 });
+  })();
+}
+setTimeout(() => { if (stage === 'anfi') prefetchWhenSettled(); else if (stage === 'theatre') loadTheatre().catch(() => {}); }, 1500);
 home = createHome(views.home, { hat, canvas, reduced, go });
 walk.leave = walk.stop;
 onFrame(() => { if (view) hat.render(); });         // registered last: draws after every module has posed the hat

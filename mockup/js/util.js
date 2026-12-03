@@ -31,10 +31,16 @@ export const CSS_EASE = { enter: 'cubic-bezier(.16,1,.3,1)', between: 'cubic-bez
 /* one requestAnimationFrame loop for the whole page */
 const subs = new Set();
 let last = performance.now(), fpsN = 0, fpsT = last;
-export const frameStats = { fps: 0, dt: 0 };
+export const frameStats = { fps: 0, dt: 0, raw: 0, cad: 0 };   // raw: the frame's real length in s (dt is held at 0.1 for the motion); cad: below
+// round F (Task 10, GUARDA-PLANO Task 2): the display's cadence (Hz) — the best the page has shown in its light moments (not while heavy():
+// the room being drawn), the 10th percentile of the frame in windows of 30, only ever going up (a card held at 30 fps on a 60 Hz display
+// does not bring it down to 30)
+let heavyFn = () => false; const cadWin = [];
+export function setHeavy(fn) { heavyFn = fn; }
 export function onFrame(fn) { subs.add(fn); return () => subs.delete(fn); }
 (function loop(now) {
-  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const raw = (now - last) / 1000, dt = Math.min(0.1, raw); last = now; frameStats.raw = raw;
+  if (raw > 0 && raw < 0.25 && !heavyFn()) { cadWin.push(raw); if (cadWin.length === 30) { cadWin.sort((a, b) => a - b); frameStats.cad = Math.max(frameStats.cad, 1 / cadWin[3]); cadWin.length = 0; } } else cadWin.length = 0;
   frameStats.dt = dt; fpsN++;
   if (now - fpsT >= 500) { frameStats.fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
   for (const fn of subs) { try { fn(dt, now); } catch (e) { console.error(e); } }

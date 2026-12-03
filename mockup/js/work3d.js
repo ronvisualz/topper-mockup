@@ -3,7 +3,7 @@
    Falls back to the flat page (the 2D stage) without WebGL, below 24 fps for 2 s, or with «No 3D» in the mockup bar. */
 import { $, $$, esc, onFrame, isPhone } from './util.js';
 import { PROJECTS, FILTERS, PLACEHOLDER_LINE, asset } from './data.js';
-import { createStage3D } from './stage3d.js';
+import { createStage3D, softwareGL } from './stage3d.js';
 import { createWork } from './work.js';
 
 export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn = () => false, anfiOn = () => false }) {
@@ -41,6 +41,7 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   function ensure3D() {
     if (no3D()) return null;               // «No 3D» wins even when the 3D stage already exists
     if (s3) return s3;
+    if (softwareGL()) { slowNote = 'This device has no graphics acceleration, so this is the flat version.'; return null; }   // round F (Task 9): before the hat
     s3 = createStage3D(c3, { projects: PROJECTS, reduced, onShown, theatreOn, anfiOn });
     if (s3) s3.onSlow(() => { slowNote = 'The 3D stage ran below 24 fps, so this is the flat version.'; useFlat(); });
     return s3;
@@ -66,14 +67,19 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   galB.addEventListener('click', () => s3 && s3.gallery());
   seatB.addEventListener('click', () => s3 && s3.lookAround());   // round E: «Look around» — from «ver» back to the 360°
   portalsEl.addEventListener('focusin', e => { const b = e.target.closest('.k3-portal'); if (b && s3 && anState() === 'galeria') s3.turnToPortal(+b.dataset.k); });
-  portalsEl.addEventListener('click', e => { const b = e.target.closest('.k3-portal'); if (b && s3) s3.choosePortal(+b.dataset.k); });
+  // final review: a mouse's click (detail ≥ 1) right after a drag in the 360° never chooses, wherever the browser sends it; the keyboard's does
+  const afterDrag = e => e.detail && s3 && s3.dragged && s3.anfi.state === 'galeria';
+  portalsEl.addEventListener('click', e => { const b = e.target.closest('.k3-portal'); if (b && s3 && !afterDrag(e)) s3.choosePortal(+b.dataset.k); });
   prevB.addEventListener('click', () => s3 && s3.step(-1));
   nextB.addEventListener('click', () => s3 && s3.step(1));
-  $('.k3-hats', root).addEventListener('click', e => { const b = e.target.closest('.k3-hat'); if (b && s3) s3.pick(+b.dataset.i); });
+  $('.k3-hats', root).addEventListener('click', e => { const b = e.target.closest('.k3-hat'); if (b && s3 && !afterDrag(e)) s3.pick(+b.dataset.i); });
   // round E: in the 360° a hat (the next work comes out of it), a portal, or the screen (straight to «ver»); in «ver» a hat
   c3.addEventListener('click', e => { if (!s3) return; const st = anState(), x = e.clientX, y = e.clientY;
     if (st === 'galeria') { if (s3.dragged) return; const h = s3.pickAt(x, y); if (h >= 0) { s3.pick(h); return; } const k = s3.portalAt(x, y); if (k >= 0) { s3.choosePortal(k); return; } if (s3.screenAt(x, y)) s3.toView(); return; }
-    if (st && st !== 'lugar' && st !== 'ver') return; const i = s3.pickAt(x, y); if (i >= 0) s3.pick(i); });
+    if (st && st !== 'lugar' && st !== 'ver') return; const i = s3.pickAt(x, y); if (i >= 0) { s3.pick(i); return; }
+    // round F (Task 8): in «ver», a click (not a swipe) outside the screen and the hats goes back to the 360° — not with the case study open
+    if (st === 'ver' && down && Math.hypot(x - down[0], y - down[1]) <= 6 && document.documentElement.classList.contains('stage-lock') && !s3.screenAt(x, y)) s3.lookAround(); });
+  let down = null; c3.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   $('.k3 .k-filters', root).addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !s3 || b.dataset.f === filter) return;
     filter = b.dataset.f; $$('.k3 .k-filters button', root).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
@@ -82,6 +88,11 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   $('.k3 .st-watch', root).addEventListener('click', () => { if (s3 && s3.current) document.dispatchEvent(new CustomEvent('watch', { detail: s3.current })); });
   $('.k3 .st-case', root).addEventListener('click', e => { e.preventDefault(); if (!s3) return; s3.caseStudy(true).then(() => { document.documentElement.classList.remove('stage-lock'); back.hidden = false; back.focus({ preventScroll: true }); }); });
   back.addEventListener('click', () => { scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }); back.hidden = true; document.documentElement.classList.add('stage-lock'); s3 && s3.caseStudy(false); });
+  // round F (Task 7): the cursor's place for the edge turn — a mouse or touchpad only (a finger or a pen sends none), and none out of the window
+  const edge = (x, t, buttons = 0) => { if (s3 && s3.edgeAt) s3.edgeAt(x, t, buttons); };
+  addEventListener('pointermove', e => edge(e.pointerType === 'mouse' ? e.clientX : null, e.target, e.buttons), { passive: true });   // final review: a button held is a drag, not the edge
+  addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') edge(null); }, { passive: true });
+  document.documentElement.addEventListener('mouseleave', () => edge(null)); addEventListener('blur', () => edge(null));
   addEventListener('keydown', e => {
     if (!active || mode !== '3d' || document.getElementById('lightbox').hidden === false || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); s3.step(1); }
@@ -110,7 +121,7 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
     const lineOn = text.classList.contains('show'), lineBox = lineOn ? text.getBoundingClientRect() : null, edgeTop = Math.max(innerHeight * 0.62, lineBox ? lineBox.bottom + 30 : 0);
     // E3 (point 2a): the work on the screen is never a name held at the edge — its title is already under the screen
     if (st === 'galeria') { const edgeY = { l: 0, r: 0 }, curT = s3.current && s3.current.title; s3.portalPoints().forEach((q, k) => { const b = portalsEl.children[k], t = PROJECTS[k % PROJECTS.length].title;
-      b.classList.toggle('focus', q.focus); b.hidden = q.inList === false; if (b.hidden) return;   // the final review: a portal filtered out has no name
+      b.classList.toggle('focus', q.focus); b.hidden = q.inList === false || (!q.on && q.alto); if (b.hidden) return;   // the final review: a portal filtered out has no name; round F: nor one out of the frame along (looking up or down)
       // the work on the screen held at the edge: not seen, no place in the column, still reached by Tab (E's criterion 6) — focused, it shows
       const quiet = !q.on && t === curT && document.activeElement !== b; b.classList.toggle('cur', quiet);
       if (q.on) { b.classList.remove('edge', 'left', 'right'); if (b.dataset.lbl !== 'c') { b.dataset.lbl = 'c'; b.textContent = t; } b.style.left = q.x + 'px'; b.style.top = Math.min(innerHeight - 90, q.bottom + 32) + 'px'; }   /* under the portal's own edge, however close the lens */
@@ -158,7 +169,7 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
     }
     // round E: the hint after landing (until the first move), the waiting sign after 1 s of the hat's dark
     const ht = isPhone() ? 'Swipe to look around · tap the screen to get closer' : 'Drag to look around · click the screen to get closer';
-    if (hintEl.textContent !== ht) hintEl.textContent = ht; hintEl.hidden = !s3.anfiHint; waitEl.hidden = !(s3.anfiDarkFor > 1000);
+    if (hintEl.textContent !== ht) hintEl.textContent = ht; hintEl.hidden = !s3.anfiHint; waitEl.hidden = !(s3.anfiWait != null ? s3.anfiWait : s3.anfiDarkFor > 1000);   // round F: the hat waiting 3 s for the room, or its dark for 1 s
     window.__mock.work3d = { index: s3.index, busy: s3.busy(), case: +s3.caseK.toFixed(2), title: s3.current && s3.current.title, state: st };
   });
 

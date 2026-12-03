@@ -15,32 +15,75 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 
 const DIR = new URL('../assets/anfi/', import.meta.url).href;
-async function glb(name) {
-  const b64 = (await import(DIR + name + '.js')).default, bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  return new GLTFLoader().parseAsync(bin.buffer, '');
+/* round F (F-DESIGN «Antes do Work»): the room's files downloaded in the background, at a low priority, one at a time, and kept as they
+   came (Blobs) — nothing is read before Work. The loaders below take a kept file first, the network otherwise. In memory, not the HTTP
+   cache: the hosts' cache headers differ (the local server says no-store) and a kept file is never asked for twice */
+const kept = new Map(); let prefetchP = null;
+export function roomFiles(info) {
+  return ['anfi-static.glb.js', 'anfi-live.glb.js', ...['casca', 'resto'].flatMap(s => ['aberto', 'sessao', 'tela'].map(k => `lm-${s}-${k}.png`)), 'lut-agx.png',
+    'tile-wood.jpg', 'tile-bench.jpg', 'tile-stone.jpg', 'tile-stone-black.jpg',
+    ...(info.forest ? [info.forest.glb + '.js', info.forest.atlas, 'lm-casca-sol.png', 'lm-resto-sol.png'] : ['forest-near.png', 'forest-mid.png', 'forest-far.png'])];
 }
-function tex(name, srgb, repeat) {
-  return new Promise((res, rej) => new THREE.TextureLoader().load(DIR + name, t => {
-    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.flipY = false; t.anisotropy = 8;
-    if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; } res(t);
-  }, undefined, rej));
+export function prefetchAnfi() {
+  return prefetchP || (prefetchP = (async () => {
+    let bytes = 0; const get = async name => { if (kept.has(name)) return; const r = await fetch(DIR + name, { priority: 'low' }); if (!r.ok) throw new Error(name + ' ' + r.status); const b = await r.blob(); kept.set(name, b); bytes += b.size; };
+    await get('anfi.json'); const names = roomFiles(JSON.parse(await kept.get('anfi.json').text()));
+    for (const n of names) await get(n);
+    return { files: names.length + 1, bytes };
+  })());
+}
+export const anfiLoaded = () => !!once;
+/* round F (F-PLANO Task 3): the reading off the main thread — it now happens with the entry's hat in view. A .glb.js's base64 becomes
+   bytes in a worker (from a blob: URL, so it runs in the artifact too; on the main thread it was 100–150 ms); each picture is decoded
+   by createImageBitmap (off the main thread) and given to three.js as it is; the colour table's loop is cut in slices. Without a worker
+   or createImageBitmap, the old way */
+const urlOf = name => kept.has(name) ? URL.createObjectURL(kept.get(name)) : DIR + name, freeUrl = u => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); };
+const blobOf = async name => kept.get(name) || fetch(DIR + name).then(r => { if (!r.ok) throw new Error(name + ' ' + r.status); return r.blob(); });
+let b64w = null, b64n = 0; const b64jobs = new Map();
+function b64Worker() {
+  if (b64w !== null) return b64w;
+  try {
+    const src = 'onmessage = async e => { const { id, blob, url } = e.data; try { const t = blob ? await blob.text() : await (await fetch(url)).text(), m = t.match(/"([A-Za-z0-9+\\/=]+)"/), s = atob(m ? m[1] : t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); postMessage({ id, b: u.buffer }, [u.buffer]); } catch (err) { postMessage({ id, err: String(err) }); } };';
+    b64w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    b64w.onmessage = e => { const j = b64jobs.get(e.data.id); b64jobs.delete(e.data.id); if (j) { if (e.data.err) j.rej(new Error(e.data.err)); else j.res(e.data.b); } };
+  } catch (e) { b64w = false; }
+  return b64w;
+}
+async function glbBytes(name) {
+  const k = kept.get(name + '.js'), w = b64Worker();
+  if (w) return new Promise((res, rej) => { const id = ++b64n; b64jobs.set(id, { res, rej }); w.postMessage(k ? { id, blob: k } : { id, url: DIR + name + '.js' }); });
+  const b64 = k ? (await k.text()).match(/"([A-Za-z0-9+/=]+)"/)[1] : (await import(DIR + name + '.js')).default;
+  return Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer;
+}
+async function glb(name) { return new GLTFLoader().parseAsync(await glbBytes(name), ''); }
+// a picture decoded off the main thread: the pixels as they are (no premultiplying; the light maps carry a log scale), colour-converted
+// only where three.js would have done it (an sRGB texture)
+async function bitmap(name, srgb) {
+  if (typeof createImageBitmap !== 'function') return null;
+  try { return await createImageBitmap(await blobOf(name), { premultiplyAlpha: 'none', colorSpaceConversion: srgb ? 'default' : 'none' }); } catch (e) { return null; }
+}
+async function tex(name, srgb, repeat) {
+  const set = t => { t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.flipY = false; t.anisotropy = 8; if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; } return t; };
+  const bm = await bitmap(name, srgb);
+  if (bm) { const t = set(new THREE.Texture(bm)); t.needsUpdate = true; return t; }
+  const u = urlOf(name);
+  return new Promise((res, rej) => new THREE.TextureLoader().load(u, t => { freeUrl(u); res(set(t)); }, undefined, e => { freeUrl(u); rej(e); }));
 }
 /* the colour table: an N² × N strip (x = b·N + r, y = g, Blender's rows from the bottom) → an N³ texture (N = 64, blender/lut_agx.py) */
-function lut(name) {
-  return new Promise((res, rej) => {
-    const im = new Image(); im.crossOrigin = 'anonymous';
-    im.onload = () => {
-      const N = im.height, cv = document.createElement('canvas'); cv.width = N * N; cv.height = N; const cx = cv.getContext('2d', { willReadFrequently: true });
-      cx.drawImage(im, 0, 0); const src = cx.getImageData(0, 0, N * N, N).data, data = new Uint8Array(N * N * N * 4);
-      for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
-        const s = ((N - 1 - g) * N * N + b * N + r) * 4, d = ((b * N + g) * N + r) * 4;
-        data[d] = src[s]; data[d + 1] = src[s + 1]; data[d + 2] = src[s + 2]; data[d + 3] = 255;
-      }
-      const t = new THREE.Data3DTexture(data, N, N, N); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
-      t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping; t.unpackAlignment = 1; t.needsUpdate = true; res(t);
-    };
-    im.onerror = rej; im.src = DIR + name;
-  });
+async function lut(name) {
+  let im = await bitmap(name, false);
+  if (!im) im = await new Promise((res, rej) => { const i = new Image(), u = urlOf(name); i.crossOrigin = 'anonymous'; i.onload = () => { freeUrl(u); res(i); }; i.onerror = rej; i.src = u; });
+  const N = im.height, cv = document.createElement('canvas'); cv.width = N * N; cv.height = N; const cx = cv.getContext('2d', { willReadFrequently: true });
+  cx.drawImage(im, 0, 0); const src = cx.getImageData(0, 0, N * N, N).data, data = new Uint8Array(N * N * N * 4);
+  for (let b = 0; b < N; b++) {
+    if (b && b % 16 === 0) await new Promise(r => setTimeout(r, 0));   // round F: four slices
+    for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
+      const s = ((N - 1 - g) * N * N + b * N + r) * 4, d = ((b * N + g) * N + r) * 4;
+      data[d] = src[s]; data[d + 1] = src[s + 1]; data[d + 2] = src[s + 2]; data[d + 3] = 255;
+    }
+  }
+  const t = new THREE.Data3DTexture(data, N, N, N); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping; t.unpackAlignment = 1; t.needsUpdate = true; return t;
 }
 const FOG_HEX = '#8c9aae';
 /* a display value (0…1 of luminance on screen) in the fog's hue, as a linear colour for a material that skips tone mapping */
@@ -69,8 +112,9 @@ export function mirrorSkips(moved, frame, dtMs) { return !moved && dtMs < 9 && (
 let once = null;
 export function loadAnfi() { return once || (once = loadNow()); }
 async function loadNow() {
+  if (prefetchP) await prefetchP.catch(() => {});   // round F: a background download under way ends first (never the same file twice)
   const t0 = performance.now();
-  const info = await fetch(DIR + 'anfi.json').then(r => r.json()), DF = !!info.forest;   // DF: round D's forest and sunset (else B2's night)
+  const info = kept.has('anfi.json') ? JSON.parse(await kept.get('anfi.json').text()) : await fetch(DIR + 'anfi.json').then(r => r.json()), DF = !!info.forest;   // DF: round D's forest and sunset (else B2's night)
   const [stat, live, sA, sB, sT, rA, rB, rT, LUT, tWood, tBench, tStone, tBlack, X] = await Promise.all([
     glb('anfi-static.glb'), glb('anfi-live.glb'),
     tex('lm-casca-aberto.png'), tex('lm-casca-sessao.png'), tex('lm-casca-tela.png'), tex('lm-resto-aberto.png'), tex('lm-resto-sessao.png'), tex('lm-resto-tela.png'),
@@ -81,7 +125,8 @@ async function loadNow() {
   const [fNear, fMid, fFar] = DF ? [] : X, [treesGlb, tAtlas, sS, rS] = DF ? X : [];
   const group = new THREE.Group(); group.name = 'anfi';
   const LUTS = new THREE.Vector2((LUT.image.width - 1) / LUT.image.width, 0.5 / LUT.image.width);   // sample texel centres
-  const U = { uMix: { value: 1 }, uFilm: { value: new THREE.Vector3() }, uScr: { value: new THREE.Vector3() }, uT: { value: 0 } };   // shared by every material
+  const U = { uMix: { value: 1 }, uFilm: { value: new THREE.Vector3() }, uScr: { value: new THREE.Vector3() }, uT: { value: 0 },   // shared by every material
+    uDim: { value: 1 }, uDimD: { value: 1 } };   // round F (Task 8): the room's light around the big screen (uDimD: the same in display terms, uDim^(1/2.2))
   const D = info.display, mixD = k => THREE.MathUtils.lerp(D.aberto[k], D.sessao[k], U.uMix.value);
   const R = k => new THREE.Vector2(info.lmax[k][0], info.lmax[k][1]);
   // round D: the sun (its direction toward it, its colour × strength ÷ π: a white diffuse surface's radiance under it), the sky's formula
@@ -127,15 +172,16 @@ async function loadNow() {
       vertexShader: 'varying vec2 vUv; varying vec2 vUv1; varying vec3 vN; varying vec3 vW;\n' +
         'void main(){ vUv = uv; vUv1 = uv1; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: 'uniform sampler2D lmA; uniform sampler2D lmB; uniform sampler2D lmT; uniform vec2 uRA; uniform vec2 uRB; uniform vec2 uRT; uniform highp sampler3D uLut; uniform vec2 uLutR; uniform vec2 uLutS;\n' +
-        'uniform sampler2D map; uniform float uMix; uniform vec3 uFilm; uniform float uTile; uniform vec3 uFlat; uniform float uHasMap; uniform float uBrass; uniform float uSpec; uniform vec3 uBack; uniform float uShell; uniform vec3 uScr; uniform float uRough;\n' +
+        'uniform sampler2D map; uniform float uMix; uniform vec3 uFilm; uniform float uTile; uniform vec3 uFlat; uniform float uHasMap; uniform float uBrass; uniform float uSpec; uniform vec3 uBack; uniform float uShell; uniform vec3 uScr; uniform float uRough; uniform float uDim;\n' +
         'varying vec2 vUv; varying vec2 vUv1; varying vec3 vN; varying vec3 vW;\n' + NOISE +
         // the light was stored as log2 between r.x and r.y in 8 bits: decode, with ±½ step of noise (no steps in the dark wood and stone)
         'vec3 dec(sampler2D t, vec2 r, float s){ vec3 e = texture2D(t, vUv1).rgb + (hash(gl_FragCoord.xy + s) - 0.5) / 255.0; return exp2(r.x + clamp(e, 0.0, 1.0) * (r.y - r.x)); }\n' +
         '#ifdef SUNLAYER\nuniform sampler2D lmS; uniform vec2 uRS; uniform vec3 uSunC; uniform float uSunK;\n#endif\n' +
-        'void main(){ vec3 L = mix(dec(lmA, uRA, 0.0), dec(lmB, uRB, 1.7), uMix) + dec(lmT, uRT, 3.1) * uFilm;\n' +
-        '#ifdef SUNLAYER\n  L += dec(lmS, uRS, 5.3) * uSunC * uSunK;   /* round D: the sun alone, baked with the trees\' shadows (grey: its hue from uSunC) */\n#endif\n' +
+        // round F (Task 8): uDim dims the room's own light (open, session, sun, the wave's back); the screen's light (tela × film) stays
+        'void main(){ vec3 L = mix(dec(lmA, uRA, 0.0), dec(lmB, uRB, 1.7), uMix) * uDim + dec(lmT, uRT, 3.1) * uFilm;\n' +
+        '#ifdef SUNLAYER\n  L += dec(lmS, uRS, 5.3) * uSunC * uSunK * uDim;   /* round D: the sun alone, baked with the trees\' shadows (grey: its hue from uSunC) */\n#endif\n' +
         '  vec3 alb = uHasMap > 0.5 ? texture2D(map, vUv * uTile).rgb : uFlat;\n' +
-        '  if (uShell > 0.5 && !gl_FrontFacing) L = uBack;\n' +
+        '  if (uShell > 0.5 && !gl_FrontFacing) L = uBack * uDim;\n' +
         '  vec3 lin = (alb + uSpec) * L;\n' +
         '  if (uRough < 0.7) { vec3 n = normalize(vN); if (uShell > 0.5 && !gl_FrontFacing) n = -n; vec3 v = normalize(cameraPosition - vW), r = reflect(-v, n);\n' +
         '    if (r.z < -1e-3) { float d = (-7.9 - vW.z) / r.z; if (d > 0.0) { vec3 P = vW + r * d; float nv = max(dot(n, v), 0.0), s = 0.1 + d * uRough * uRough * 1.5 / max(nv, 0.15);   /* a rough lobe stretches at a grazing angle */\n' +
@@ -356,7 +402,7 @@ async function loadNow() {
     fragmentShader: 'uniform sampler2D map; uniform float uOp; uniform float uEmit; uniform highp sampler3D uLut; uniform vec2 uLutR; uniform vec2 uLutS; varying vec2 vUv;\n' +
       'void main(){ vec3 lin = texture2D(map, vUv).rgb * uEmit; vec3 t = clamp((log2(max(lin, vec3(1e-7)) / 0.18) - uLutR.x) / (uLutR.y - uLutR.x), 0.0, 1.0);\n' +
       '  gl_FragColor = vec4(texture(uLut, t * uLutS.x + uLutS.y).rgb, uOp); }' });
-  function setPosters(textures) { posters.forEach((o, i) => { const t = textures[i % textures.length]; o.material = new THREE.MeshBasicMaterial({ toneMapped: false, map: t, side: THREE.DoubleSide, color: new THREE.Color(0.55, 0.55, 0.55) }); }); }
+  function setPosters(textures) { posters.forEach((o, i) => { const t = textures[i % textures.length]; o.material = new THREE.MeshBasicMaterial({ toneMapped: false, map: t, side: THREE.DoubleSide, userData: { dimPoster: true }, color: new THREE.Color(0.55 * U.uDim.value, 0.55 * U.uDim.value, 0.55 * U.uDim.value) }); }); }
   function setMix(k) {                                     // 0 «aberto» → 1 «sessão»
     U.uMix.value = k; const L = THREE.MathUtils.lerp;
     if (DF) {                                              // round D: the sun, the sky and the forest are the same in both states — the low mist warm
@@ -466,8 +512,27 @@ async function loadNow() {
   const BACK = { aberto: 0.35, sessao: 0.1 };   // matched to the top of the wave in the B2 render (chegada «aberto»: 30, 23, 22)
   setMix(1);
   live.scene.traverse(o => { if (o.isMesh && o.visible) tris += o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3; });
+  /* round F (Task 8): the room dims around the big screen like a cinema. The baked surfaces take uDim on their own light (in baked());
+     every other material here takes it on its output — before the sRGB step, or by uDimD for a shader that writes display values straight.
+     The screen, its light on the room, the hats (their exposure, in setDim) and the silk (not in this group) are left alone. The id pass
+     returns early in the shaders, before this. */
+  const dimBasic = [], hatMats = []; let dimHat = 1, strandF = 0;
+  group.traverse(o => { for (const m of [].concat(o.material || [])) {
+    if (!m || m === screenMat || m === water.material || m.userData.dimOK) continue; m.userData.dimOK = true;   // the water: its mirror already holds the dimmed room (final review)
+    if (m.isShaderMaterial) { const fs = m.fragmentShader; if (/uniform float uDim;/.test(fs)) continue;
+      const cs = fs.endsWith(CS), at = cs ? fs.length - CS.length : fs.lastIndexOf('}');
+      m.fragmentShader = (cs ? 'uniform float uDim;\n' : 'uniform float uDimD;\n') + fs.slice(0, at) + (cs ? '\n  gl_FragColor.rgb *= uDim;' : '  gl_FragColor.rgb *= uDimD;\n') + fs.slice(at);
+      m.uniforms.uDim = U.uDim; m.uniforms.uDimD = U.uDimD; m.needsUpdate = true; }
+    else if (m.color && m !== strandMat && !m.userData.dimPoster) dimBasic.push([m, m.color.clone()]); } });
   return {
     group, info, loadMs: Math.round(performance.now() - t0), triangles: Math.round(tris),
+    // round F (Task 8): k the room's light (1 → DIM_VER in «ver»), hatK the hats' exposure; read back as dim
+    setDim(k, hatK = 1) { U.uDim.value = k; U.uDimD.value = Math.pow(k, 1 / 2.2); dimHat = hatK;
+      for (const [m, c] of dimBasic) m.color.copy(c).multiplyScalar(k);
+      for (const o of posters) if (o.material && o.material.userData.dimPoster) o.material.color.setScalar(0.55 * k);
+      strandMat.color.copy(STRAND).multiplyScalar((1 + 4 * strandF) * k);
+      for (const m of hatMats) m.uniforms.uExpo.value = m.userData.expo0 * hatK; },
+    get dim() { return { k: U.uDim.value, hatK: dimHat }; },
     setMix, get mix() { return U.uMix.value; }, U,
     setFilm(rgb) { U.uFilm.value.set(rgb[0], rgb[1], rgb[2]); },          // already × k (0.6)
     setScreen(rgb) { U.uScr.value.set(rgb[0], rgb[1], rgb[2]); },        // the film's radiance (linear mean × emission), for its gloss
@@ -477,7 +542,7 @@ async function loadNow() {
     setViewport(h, pr) { for (const s of lampSets) { s.mat.uniforms.uVH.value = h; s.mat.uniforms.uPR.value = pr; } if (shafts.userData.dustMat) shafts.userData.dustMat.uniforms.uVH.value = h * pr; },
     corePx, lampSets,
     // the strands and their tips light up for a work coming on (0 → 1 → 0 over 600 ms): 8% → 40% (decision of C2)
-    setStrandFlash(k) { strandMat.color.copy(STRAND).multiplyScalar(1 + 4 * k); tips.mat.uniforms.uFlash.value = 1.5 * k; },
+    setStrandFlash(k) { strandF = k; strandMat.color.copy(STRAND).multiplyScalar((1 + 4 * k) * U.uDim.value); tips.mat.uniforms.uFlash.value = 1.5 * k; },
     // reduced motion: the fog and the water stand still (their own clock stops)
     freeze(on) { frozen = on; },
     // the hats keep their real-time light, but leave through Blender's view too (three.js's AgX is not «AgX + Base Contrast»)
@@ -486,13 +551,14 @@ async function loadNow() {
     // exposure per hat that puts its median near 20%. Scaling a colour keeps its hue and its saturation, so pink stays pink.
     hatMaterial(shellHex) {
       const r = (shellHex >> 16 & 255) / 255, g = (shellHex >> 8 & 255) / 255, b = (shellHex & 255) / 255, Ld = 0.2126 * r + 0.7152 * g + 0.0722 * b;   // the brand colour's luminance on screen (sRGB values)
-      return new THREE.ShaderMaterial({ vertexColors: true, toneMapped: false,
-        uniforms: { uExpo: { value: 0.17 / (0.72 * Ld) }, uOn: { value: 0 }, uKey: { value: new THREE.Vector3(0, 0.55, -1).normalize() }, uFill: { value: new THREE.Vector3(-0.3, 0.35, 1).normalize() } },
+      const expo0 = 0.17 / (0.72 * Ld), m = new THREE.ShaderMaterial({ vertexColors: true, toneMapped: false, userData: { expo0 },
+        uniforms: { uExpo: { value: expo0 * dimHat }, uOn: { value: 0 }, uKey: { value: new THREE.Vector3(0, 0.55, -1).normalize() }, uFill: { value: new THREE.Vector3(-0.3, 0.35, 1).normalize() } },
         vertexShader: 'varying vec3 vC; varying vec3 vN; void main(){ vC = color; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: 'uniform float uExpo; uniform float uOn; uniform vec3 uKey; uniform vec3 uFill; varying vec3 vC; varying vec3 vN;\n' +
           'void main(){ vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n; vec3 s = pow(max(vC, vec3(0.0)), vec3(1.0 / 2.2));\n' +
           '  float sh = min(1.0, 0.42 + 0.48 * max(dot(n, uKey), 0.0) + 0.3 * max(dot(n, uFill), 0.0));\n' +
           '  gl_FragColor = vec4(min(s * sh * uExpo * (1.0 + 0.3 * uOn), vec3(1.0)), 1.0); }' });
+      hatMats.push(m); return m;   // round F (Task 8): its exposure follows the dimming (setDim)
     },
     setPosters, posters, sprites: spiral.points, spriteMat: spiral.mat, tips, screenMat, sky, ground, trees, bankMat, water, lowMat,
     // round D: the 3D forest (its instanced meshes) and the sun layer's strength

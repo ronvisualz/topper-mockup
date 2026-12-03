@@ -252,6 +252,8 @@ html.stage-lock, html.stage-lock body { overflow: hidden; overscroll-behavior-x:
 .k3-veil { position: absolute; left: 0; right: 0; top: 0; height: 200px; transform-origin: 50% 0; transform: scaleY(0); opacity: 0; z-index: 1; pointer-events: none; will-change: opacity, transform;
   background: none; }   /* its gradient (.58 to 70 %, then to 0) is an image set in work3d.js — no CSS gradient's first draw */
 .k3.in360 .k-filters .chip { transition: background-color 200ms linear, color 200ms linear; }
+/* round F (Task 6): in the 360° a finger turns the room — the page neither scrolls nor zooms under it */
+.k3.in360 { touch-action: none; }
 .k3.in360 .k-filters .chip:not([aria-pressed="true"]) { background: rgba(12, 12, 16, .6); }
 .k3-count { position: relative; }
 .k3-count::before { content: ""; position: absolute; inset: -8px -12px; border-radius: 999px; background: rgba(12, 12, 16, .6); opacity: 0; z-index: -1; pointer-events: none; }
