@@ -27,12 +27,30 @@ $('.w4-grid').innerHTML = CLIENTS.map(([n, f], i) => `<li style="--i:${i}">${f ?
 
 /* ── views ── */
 function leaveView(next) { if (view && view !== next) { const m = { walkthrough: walk, home, work }[view]; if (m && m.leave) m.leave(); } }
+/* round F2 (Task 3): the visit's first entry into the amphitheatre comes in over the page one is on — that page stays (its scroll, its
+   look), Work lies over it see-through (html.anfi-over) and only the hat (and the room in its mouth) is drawn; at the hat's mouth the page
+   gives way to Work. overFrom: the page under the hat, till then */
+let overFrom = null;
+const LEAVES = () => ({ walkthrough: walk, home });
+function overEnd() {
+  if (!overFrom) return; const from = overFrom; overFrom = null; if (views[from]) views[from].hidden = true;
+  const m = LEAVES()[from]; if (m && m.leave) m.leave();
+  document.documentElement.classList.remove('anfi-over'); document.documentElement.dataset.view = view;
+  if (view === 'work' && work.mode === '3d') document.documentElement.classList.add('stage-lock');   // the room's lock, held back till now (work3d.use3D)
+  scrollTo(0, 0);
+}
+addEventListener('anfi:boca', overEnd);
+// the page under the hat stays still: no wheel or touchpad scroll (and no sideways «back») while the hat is over it — its scrollbar kept
+addEventListener('wheel', e => { if (overFrom) e.preventDefault(); }, { passive: false });
 function show(name, opts = {}) {
   if (!booted) { pending = [name, opts]; return; }
-  leaveView(name);
+  const over = opts.over && opts.over !== name && views[opts.over] ? opts.over : null, wasOver = overFrom;
+  if (wasOver) { overFrom = null; document.documentElement.classList.remove('anfi-over'); if (wasOver !== name) { const m = LEAVES()[wasOver]; if (m && m.leave) m.leave(); } }   // left mid-entry: the page under the hat was never left
+  if (!over) leaveView(name);
   if (!opts.keepDoor) door.hidden = true;
-  for (const k in views) views[k].hidden = k !== name;
-  document.documentElement.dataset.view = name;
+  if (over) { overFrom = over; document.documentElement.classList.add('anfi-over'); }
+  for (const k in views) views[k].hidden = k !== name && k !== over;
+  document.documentElement.dataset.view = over || name;   // the page's own look (its body colour) until the mouth
   view = name; M.view = name; M.viewAt = performance.now();
   const h = name === 'home' && opts.section ? opts.section : name;
   if (location.hash.slice(1) !== h) { settingHash = true; location.hash = h; }
@@ -46,8 +64,19 @@ function go(name, opts = {}) {
   closeLightbox(true);
   if (name === 'skip') { writeIntro(); return show('home'); }
   if (name === 'replay') return replay();
-  if (name === 'work' && view !== 'work' && stage === 'anfi' && !no3D) return throughTheDark(name, opts);
+  if (name === 'work' && view !== 'work' && stage === 'anfi' && !no3D) return view && work.hatNext() ? overThePage(name, opts) : throughTheDark(name, opts);
   show(name, opts);
+}
+/* round F2 (Task 3): into the amphitheatre by the hat, over the page one is on — no dark. The page stays still while the room gets ready
+   (the part the veil hid: the big images, the hats' first draw), then the hat comes in; «veu-sobe» is still logged when it may start */
+async function overThePage(name, opts) {
+  const id = ++darkRun; let open; const gate = new Promise(r => { open = r; });
+  log({ name: 'sobre-a-pagina', start: performance.now() });
+  show(name, { ...opts, gate, over: view });
+  if (work.mode !== '3d' || !work.intro) { overEnd(); open(); return; }   // no hat after all (the flat version): the page gives way at once
+  await Promise.race([work.ready(), new Promise(r => setTimeout(r, 8000))]); if (id !== darkRun) return;
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  log({ name: 'veu-sobe', start: performance.now() }); open();
 }
 /* C2b: into the amphitheatre through the site's dark — 350 ms down, the page changes and the stage gets ready (models, shaders, one
    frame drawn) behind it, 450 ms up on the arrival; only then may the silk start. Reduced motion: no fade down, 200 ms up. */

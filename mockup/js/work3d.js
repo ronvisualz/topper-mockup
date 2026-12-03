@@ -56,7 +56,9 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   }
   function use3D(project, gate) {
     mode = '3d'; k3.hidden = false; $('.k-stage', root).hidden = true; note.hidden = true; flat.leave();
-    document.documentElement.classList.add('stage-lock'); back.hidden = true; scrollTo(0, 0);
+    // round F2: with the hat over the page one came from, the page is left exactly as it is till the mouth — its scroll, and its scrollbar
+    // (the final review: locking it here took a classic scrollbar away and shifted the page sideways); the app locks and scrolls at the mouth
+    back.hidden = true; if (!document.documentElement.classList.contains('anfi-over')) { document.documentElement.classList.add('stage-lock'); scrollTo(0, 0); }
     filter = 'all'; $$('.k3 .k-filters button', root).forEach(x => x.setAttribute('aria-pressed', String(x.dataset.f === 'all')));
     s3.filterNow && s3.filterNow(PROJECTS);
     s3.enter(project >= 0 ? project : 0, { gate, carried: project >= 0 });   // round E: a work brought by the page comes out of a hat on landing
@@ -89,8 +91,8 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   $('.k3 .st-case', root).addEventListener('click', e => { e.preventDefault(); if (!s3) return; s3.caseStudy(true).then(() => { document.documentElement.classList.remove('stage-lock'); back.hidden = false; back.focus({ preventScroll: true }); }); });
   back.addEventListener('click', () => { scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }); back.hidden = true; document.documentElement.classList.add('stage-lock'); s3 && s3.caseStudy(false); });
   // round F (Task 7): the cursor's place for the edge turn — a mouse or touchpad only (a finger or a pen sends none), and none out of the window
-  const edge = (x, t, buttons = 0) => { if (s3 && s3.edgeAt) s3.edgeAt(x, t, buttons); };
-  addEventListener('pointermove', e => edge(e.pointerType === 'mouse' ? e.clientX : null, e.target, e.buttons), { passive: true });   // final review: a button held is a drag, not the edge
+  const edge = (x, y, t, buttons = 0) => { if (s3 && s3.edgeAt) s3.edgeAt(x, y, t, buttons); };   // round F2: the oval needs the height too
+  addEventListener('pointermove', e => edge(e.pointerType === 'mouse' ? e.clientX : null, e.clientY, e.target, e.buttons), { passive: true });   // final review: a button held is a drag, not the edge
   addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') edge(null); }, { passive: true });
   document.documentElement.addEventListener('mouseleave', () => edge(null)); addEventListener('blur', () => edge(null));
   addEventListener('keydown', e => {
@@ -178,6 +180,8 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
     get s3() { return s3; }, get mode() { return mode; },
     get intro() { return mode === '3d' && !!s3 && !!s3.anfiIntro; },   // round E: the hat is on — the page lifts its veil on it at once
     ready() { return mode === '3d' && s3 && s3.ready ? s3.ready() : Promise.resolve(); },
+    // round F2: the next entry into the amphitheatre comes in by the hat (the visit's first, with motion, in 3D) — then it comes in over the page
+    hatNext() { return anfiOn() && !no3D() && !reduced() && !softwareGL() && (!s3 || !s3.anfiSeen); },
     enter(project, gate) {
       active = true;
       if (ensure3D()) use3D(project, gate); else { if (!no3D() && !s3) slowNote = slowNote || 'This browser has no WebGL, so this is the flat version.'; useFlat(project); }

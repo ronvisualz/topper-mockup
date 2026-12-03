@@ -47,6 +47,14 @@ export function edgeTurn(x, width) {
   const d = Math.min(x, width - x) / width; if (d >= 0.10) return 0;
   const v = 60 * smooth(Math.min(1, (0.10 - d) / 0.08)); return x < width / 2 ? -v : v;
 }
+// round F2 (Task 1): the oval — the cursor's distance from the window's centre on a horizontal oval (half the width and half the height
+// count 1): still within OVAL_IN of the way to the edge, then a smoothstep up to the edge; toward the cursor, OVAL_YAW °/s across and
+// OVAL_PITCH °/s up and down (the cursor above the centre looks up); the corners keep the direction and never pass the maxima
+export const OVAL_IN = 0.35, OVAL_YAW = 60, OVAL_PITCH = 30;
+export function ovalTurn(x, y, w, h) {
+  const dx = (x - w / 2) / (w / 2), dy = (y - h / 2) / (h / 2), r = Math.hypot(dx, dy); if (r <= OVAL_IN) return { yaw: 0, pitch: 0 };
+  const k = smooth(Math.min(1, (r - OVAL_IN) / (1 - OVAL_IN))); return { yaw: OVAL_YAW * k * dx / r, pitch: -OVAL_PITCH * k * dy / r };
+}
 // Round F: the drag's inertia — a gesture over 30°/s keeps turning, slowing down (τ 0.35 s); nil below 2°/s or from 1.2 s on
 export function fling(v0) {
   if (Math.abs(v0) < 30) return null;

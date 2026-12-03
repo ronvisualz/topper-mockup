@@ -12,7 +12,7 @@ import { clamp, lerp, fit, damp, EASE, onFrame, frameStats, setHeavy, log, isPho
 import { asset } from './data.js';
 import { loadTheatre, loadHat, paintHat } from './theatre3d.js';
 import { loadAnfi } from './anfi3d.js';
-import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch, edgeTurn } from './anfie.js';
+import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch, ovalTurn } from './anfie.js';
 import { createCloth, smoothGrid, gridNormals } from './silkcloth.js';
 
 const RED = 0xe02727;
@@ -141,7 +141,8 @@ export function softwareGL() {
 
 export function createStage3D(canvas, { projects, reduced, onShown, onState, theatreOn = () => false, anfiOn = () => false }) {
   let renderer;
-  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); if (!renderer.getContext()) throw new Error('no webgl'); }
+  // round F2: alpha — see-through around the entry's hat (the page under it); everything else the stage draws is opaque
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', alpha: true }); if (!renderer.getContext()) throw new Error('no webgl'); }
   catch (e) { return null; }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
@@ -426,9 +427,12 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float uId; void main(){ gl_FragColor = vec4(vec3(uId), 1.0); }' });
   const mouthDisc = new THREE.Mesh(new THREE.CircleGeometry(1, 64), discMat); mouthDisc.renderOrder = -2; introHat.add(mouthDisc);
   const mouthRef = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false })); mouthRef.layers.set(30); introHat.add(mouthRef);   // tests: the opening's own area
-  const introBg = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthWrite: false, toneMapped: false, uniforms: {},
-    vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.9999, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0196, 0.0196, 0.0275, 1.0); }' }));
+  // round F2 (Task 3): the quad no longer paints the dark around the open mouth — it writes nothing at all (transparent, unblended), so
+  // the page one came from shows around the hat; the hat itself, and the room in its mouth, stay opaque
+  const introBg = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthWrite: false, toneMapped: false, blending: THREE.NoBlending, uniforms: {},
+    vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.9999, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' }));
   introBg.frustumCulled = false; introBg.renderOrder = -1; introBg.visible = false; introScene.add(introBg);
+  introScene.background = null;   // round F2: the hat drawn on nothing — the page under the stage, or the stage's own dark behind the canvas (BG_COL only for the tests' reads)
   // round F (Task 5): never left out of a frame — off it at the glide's start, the hat was first drawn as it came in (its programs' first use
   // and ANGLE's draw-time costs, 17–31 ms, with the hat in view); drawn from the first frame under the veil, those costs stay there
   introHat.frustumCulled = false; introHull.frustumCulled = false; mouthDisc.frustumCulled = false;
@@ -497,6 +501,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   const anDescend = short => { descFrom = short ? SHORT_FROM : 22; const T = short ? SHORT_MS : DESCENT_MS; return tween(short ? 'ultimo-salto' : 'descida-e', T, t => { descMs = T * t; }); };
   function anLand(p, carried) {     // the 360° at eye height in the centre, facing the screen; the hint until the first move
     anState = 'galeria'; anCam = 'galeria'; anYaw = 0; anPitch = 0; galZoom = 0; anFrom = null; anCamK = 1; anHint = true; anTextIn = true;
+    edgeOK = false;   // round F2, final review: a mouse moved during the entry does not turn the room at the landing — only a fresh move arms the oval
     const t = performance.now(); log({ name: 'aterra', t }); log({ name: 'texto-entra', t }); anLanded = true;   // round F (Task 9): the guard's reserve from here
     if (carried) enqueue(() => chooseFrom360(p));
   }
@@ -590,7 +595,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     anCam = 'descida'; anCamK = 1; anFrom = null; descMs = 0; const T = descFrom === 22 ? DESCENT_MS : SHORT_MS;
     const descent = tween('descida-f', T, t => { descMs = T * t; });
     await tween('mergulho', DIVE_MS, t => { introDive = t * t; }); diveRes(); if (id !== entryId) return;
-    introOn = false; introPortal = false; introFase = ''; log({ name: 'boca', t: performance.now() });
+    introOn = false; introPortal = false; introFase = ''; log({ name: 'boca', t: performance.now() }); dispatchEvent(new Event('anfi:boca'));   // round F2: the page under the hat gives way to Work
     await descent; if (id !== entryId) return;
     anLand(p, carried);
   }
@@ -667,10 +672,11 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
      One pointer at a time (a second finger is left out). The same 120° a window's width across and along; the gaze to ±89° (clampPitch) */
   const room = canvas.parentElement, dragHist = [];
   let dragId = null, flingF = null, flingT0 = 0;
-  // round F (Task 7): the cursor at the left or right edge (a mouse or touchpad, never a finger) turns the 360°, faster nearer the edge,
-  // eased in over 250 ms; never over a control, the menu or the filters, out of the window, mid-drag, in a transition or in reduced motion
-  let edgeX = null, edgeOK = false, edgeK = 0, edgeV = 0;
-  const EDGE_SKIP = 'button, a, input, .k3-portal, .k-filters, .s-hdr', EDGE_IN = 0.25;
+  // round F (Task 7), round F2 (Task 2): the cursor (a mouse or touchpad, never a finger) turns the 360° on a horizontal oval — still in its
+  // middle, faster toward the edge, across and up and down toward the cursor (ovalTurn) — eased in over 250 ms; never over a control (the
+  // menu's links, the filters, the names, the arrows), out of the window, mid-drag, in a transition or in reduced motion
+  let edgeX = null, edgeY = null, edgeOK = false, edgeK = 0, edgeV = 0;
+  const EDGE_SKIP = 'button, a, input, .k3-portal', EDGE_IN = 0.25;
   room.addEventListener('pointerdown', e => {
     if (!anMode || anState !== 'galeria' || dragId != null) return;
     const t = e.target; if (t !== canvas && !(t.closest && t.closest('.k3-portal, .k3-hat'))) return;
@@ -1155,8 +1161,9 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       if (anSlowTest) { const t0 = performance.now(); while (performance.now() - t0 < anSlowTest); }
       runTweens(now); AN.freeze(reduced() || anStill);
       if (flingF) { if (anState !== 'galeria' || dragId != null) flingF = null; else { const v = flingF((now - flingT0) / 1000); if (!v) flingF = null; else anYaw += v * dt; } }   // round F (Task 6): the drag's inertia
-      { const eT = edgeOK && anState === 'galeria' && dragId == null && !busy() && !reduced() && document.documentElement.classList.contains('stage-lock') ? edgeTurn(edgeX, innerWidth) : 0;   // round F (Task 7): the edges
-        if (!eT) { edgeK = 0; edgeV = 0; } else { anHint = false; if (galZoom > 0) { edgeK = 0; edgeV = 0; unzoom(); } else { edgeK = Math.min(1, edgeK + dt / EDGE_IN); const e = edgeK * edgeK * (3 - 2 * edgeK); edgeV = eT * e; anYaw += edgeV * dt; } } }
+      { const o = edgeOK && anState === 'galeria' && dragId == null && !busy() && !reduced() && document.documentElement.classList.contains('stage-lock') ? ovalTurn(edgeX, edgeY, innerWidth, innerHeight) : null;   // round F2: the oval
+        const m = o ? Math.hypot(o.yaw, o.pitch) : 0;
+        if (!m) { edgeK = 0; edgeV = 0; } else { anHint = false; if (galZoom > 0) { edgeK = 0; edgeV = 0; unzoom(); } else { edgeK = Math.min(1, edgeK + dt / EDGE_IN); const e = edgeK * edgeK * (3 - 2 * edgeK); edgeV = m * e; anYaw += o.yaw * e * dt; anPitch = clampPitch(anPitch + o.pitch * e * dt); } } }
       dimFrame();   // round F (Task 8): the room dims around the big screen, with the camera
       if (verSway) verSway = Math.abs(verSway) < 0.01 || anState !== 'ver' ? 0 : damp(verSway, 0, 5, dt);   // round E: the sway goes back to the centre
       const P = anPose(); let pos = P.pos, look = P.look, fov = P.fov;
@@ -1213,7 +1220,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     renderer.render(scene, camera);
     if (introOn && introPortal) {   // round F: the hat over the room — the depth cleared, the dark everywhere but in the mouth (introBg), the hat
       const ac = renderer.autoClear; renderer.autoClear = false; renderer.clearDepth(); introScene.background = null; introBg.visible = true;
-      renderer.render(introScene, introCam); introScene.background = BG_COL; introBg.visible = false; renderer.autoClear = ac; }
+      renderer.render(introScene, introCam); introBg.visible = false; renderer.autoClear = ac; }
     if (anDark) renderer.clear();   // round E: the hat's dark — the room drawn (its shaders warm, the guard measures it) but not shown
     guard(dt, frameStats.raw || dt, now, still);
   });
@@ -1423,7 +1430,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       // E3: the colours drawn twice — as in E2 (px, its measures), and with 4× multisampling as on screen (pm: a crack under a pixel shows only
       // there; the cut line, the lines and seams); the id pass without (no blends)
       if (!introRT || introRT.width !== W || introRT.height !== H) { if (introRT) { introRT.dispose(); introRT.ms.dispose(); } introRT = new THREE.WebGLRenderTarget(W, H); introRT.ms = new THREE.WebGLRenderTarget(W, H, { samples: 4 }); }
-      const read = rt => { renderer.setRenderTarget(rt); renderer.render(introScene, introCam); renderer.setRenderTarget(null); const b = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(rt, 0, 0, W, H, b); return b; };
+      const read = rt => { renderer.setRenderTarget(rt); introScene.background = BG_COL; renderer.render(introScene, introCam); introScene.background = null; renderer.setRenderTarget(null); const b = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(rt, 0, 0, W, H, b); return b; };
       const px = read(introRT), pm = read(introRT.ms); introMat.uniforms.uIdMode.value = 1; introHullMat.uniforms.uIdMode.value = 1; const id = read(introRT); introMat.uniforms.uIdMode.value = 0; introHullMat.uniforms.uIdMode.value = 0;
       const brim = [], felt = []; let red = 0, brimPx = 0;
       const isLin = i => id[i * 4] > 128, med = a => a.length ? +a.sort((x, y) => x - y)[a.length >> 1].toFixed(3) : null;
@@ -1567,7 +1574,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     anfiMix(k) { if (AN && k != null) AN.setMix(k); return AN ? AN.mix : null; },
     anfiYaw(y, p = 0) { flingF = null; anYaw = y; anPitch = p; },   // round F (Task 6): the camera set at once also ends a drag's inertia
     // final review: armed only by a move with no button held — a drag let go inside the band leaves it off until the hand moves again
-    edgeAt(x, alvo, buttons = 0) { edgeX = x; edgeOK = x != null && !buttons && x >= 0 && x <= innerWidth && !(alvo && alvo.closest && alvo.closest(EDGE_SKIP)); },   // round F (Task 7): from work3d on every mouse move (x null: out of the window, or not a mouse)
+    edgeAt(x, y, alvo, buttons = 0) { edgeX = x; edgeY = y; edgeOK = x != null && y != null && !buttons && x >= 0 && x <= innerWidth && y >= 0 && y <= innerHeight && !(alvo && alvo.closest && alvo.closest(EDGE_SKIP)); },   // round F (Task 7), F2: from work3d on every mouse move (x null: out of the window, or not a mouse)
+    get anfiSeen() { return anSeen; },   // round F2: an entry already made this visit (the next one has no hat)
     get anfiCad() { return frameStats.cad; },   // round F (Task 10), tests: the display's cadence (Hz)
     get anfiEdge() { return edgeV; },   // tests: the edge speed applied this frame (°/s)
     get anfiDim() { return AN && AN.dim ? { ...AN.dim, to: anCam, cam: anFrom && anCamK < 1 ? EASE.cam(anCamK) : 1 } : null; },   // round F (Task 8), tests: the factor, where the camera is going and how far it has got

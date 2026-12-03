@@ -195,6 +195,13 @@ html:not([data-view]) #hatCanvas { visibility: hidden; }
 
 /* ═══ the Work page on the 3D stage: the canvas fills the screen, the HTML sits on top ═══ */
 html.stage-lock, html.stage-lock body { overflow: hidden; overscroll-behavior-x: none; }   /* E2 (minor 15): a sideways swipe in the room is never «back» */
+/* round F2 (Task 3): the visit's first entry — the hat over the page one comes from. Work lies over it, fixed and see-through (only the hat
+   and the room in its mouth are drawn), its own header, filters and controls hidden till the mouth; the «Loading» on a paper pill */
+html.anfi-over #v-work { position: fixed; inset: 0; z-index: 50; background: transparent; overflow: hidden; pointer-events: none; }   /* final review: the page under it still answers (a way out if the room never loads) */
+html.anfi-over { overscroll-behavior: none; } html.anfi-over body { touch-action: none; }   /* the page under the hat stays still (no «back» swipe, no finger scroll) */
+html.anfi-over .k3 { background: transparent; }
+html.anfi-over #v-work > :not(.k3), html.anfi-over .k3 > :not(.k3-canvas):not(.k3-wait) { visibility: hidden; }
+html.anfi-over .k3-wait { color: var(--paper-ink); background: var(--paper); padding: 8px 14px; border-radius: 999px; }
 .k3 { position: relative; height: 100vh; height: 100svh; overflow: hidden; background: #050507; }
 .k3-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .k3-top .k-filters { min-width: 0; flex: 1 1 auto; flex-wrap: nowrap; overflow-x: auto; }
