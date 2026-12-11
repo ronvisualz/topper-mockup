@@ -41,7 +41,7 @@ export function createHatMagic({ reduced = () => false } = {}) {
   const sparks = new THREE.Points(pg, pm); sparks.frustumCulled = false; sparks.renderOrder = 6;
   const axis = new THREE.Group(); axis.add(glow, sparks, rays); group.add(axis, halo); glow.rotation.x = -Math.PI / 2;
   const mats = [glow.material, halo.material, pm, ...rayMats];
-  let level = 0, target = 0, flash = 0, on = false, radius = 0.1;
+  let level = 0, target = 0, flash = 0, on = false, radius = 0.1, shown = SPARKS;   // round I: shown — half the sparks at step 3 (lean)
   const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
   function place(p, dir, r = radius) { radius = r; axis.position.copy(p); axis.quaternion.copy(_q.setFromUnitVectors(UP, _v.copy(dir).normalize())); axis.scale.setScalar(r); halo.position.copy(p); halo.scale.setScalar(r * 5); }
   function open() { on = true; target = 1; flash = reduced() ? 0 : 1; group.visible = true; sparks.visible = !reduced(); }
@@ -58,5 +58,6 @@ export function createHatMagic({ reduced = () => false } = {}) {
   }
   function dispose() { for (const m of mats) m.dispose(); glow.geometry.dispose(); halo.geometry.dispose(); pg.dispose(); rays.children.forEach(o => o.geometry.dispose()); }
   return { group, place, open, close, update, dispose, mats,
-    get info() { return { on, faiscas: on && sparks.visible ? SPARKS : 0, raios: RAYS, nivel: Math.round(level * 1000) / 1000 }; } };
+    lean(on) { shown = on ? SPARKS >> 1 : SPARKS; pg.setDrawRange(0, shown); },
+    get info() { return { on, faiscas: on && sparks.visible ? shown : 0, raios: RAYS, nivel: Math.round(level * 1000) / 1000 }; } };
 }

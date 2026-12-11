@@ -140,8 +140,6 @@
     <div class="k3-text">
       <p class="lbl k3-lbl" data-text></p>
       <h2 class="k3-title" data-text></h2>
-      <p class="k3-line" data-text></p>
-      <div class="st-btns k3-btns" data-text><button type="button" class="btn st-watch">Watch the film</button><a class="btn ghost st-case" href="#work">See the case study</a></div>
     </div>
     <div class="k3-player" role="group" aria-label="Film controls" hidden>
       <button type="button" class="kp-btn kp-play" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/><path class="i-play" d="M8 5l11 7-11 7z"/></svg></button>
@@ -149,13 +147,13 @@
       <div class="kp-track" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div class="kp-rail"><div class="kp-buf"></div><div class="kp-fill"></div></div><div class="kp-knob"></div></div>
       <span class="kp-dur">–:––</span>
       <button type="button" class="kp-btn kp-mute" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="i-on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="i-off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button type="button" class="kp-btn kp-fs" aria-label="Full screen" title="Full screen (F)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5V4h5.5M14.5 4H20v5.5M20 14.5V20h-5.5M9.5 20H4v-5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <button type="button" class="btn k3-back" hidden>Back to the stage</button>
     <div class="k3-portals" role="group" aria-label="The gallery: one portal per work" hidden></div>
-    <button type="button" class="btn sm k3-gal" hidden>View the gallery</button><button type="button" class="btn sm k3-seat" hidden>Look around</button><button type="button" class="btn sm k3-btheme" hidden>Back to</button>
+    <button type="button" class="btn sm k3-gal" hidden>View the gallery</button><button type="button" class="k3-hatb" hidden aria-label="Choose another film" title="Choose another film"><svg viewBox="0 0 211.621 205.738" aria-hidden="true"><path fill="currentColor" d="M158.375 120.637L158.375 0L53.25 0L53.25 120.637C53.25 124.469 49.773 127.367 46.004 126.676L7.25 119.578C3.477 118.887 0 121.781 0 125.617L0 205.738L211.621 205.738L211.621 125.617C211.621 121.781 208.148 118.887 204.375 119.578L165.621 126.676C161.852 127.367 158.375 124.469 158.375 120.637"/></svg></button>
   </section>
-  <p class="k3-note" hidden></p>
-  <div class="k-stage" hidden><div class="k-stagebg" aria-hidden="true"></div><div class="k-stagefg"></div></div>
+  <div class="k-plain" hidden><p class="k3-note" hidden></p><div class="kp-list"></div></div>   <!-- round I: the page with no 3D (workplain.js) -->
   <article class="c-case" aria-labelledby="cTitle">
     <p class="lbl"><span class="c-cat"></span> · case study · placeholder</p>
     <h2 id="cTitle" class="c-name"></h2>

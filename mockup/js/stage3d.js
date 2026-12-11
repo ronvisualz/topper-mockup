@@ -186,7 +186,10 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   /* the screen: the film as it is (MeshBasic, no tone mapping), floating ±4 cm over 7 s; and its faint reflection on the stage (18%) */
   const video = document.createElement('video'); video.muted = true; video.loop = true; video.playsInline = true; video.crossOrigin = 'anonymous'; video.preload = 'auto';
   const vtex = new THREE.VideoTexture(video); vtex.colorSpace = THREE.SRGBColorSpace;
-  const player = createPlayer({ video, root: canvas.closest('.k3') || document.body });   // round H: the big screen is the player in «ver»
+  // round I: the big screen's element lives in the page (a 1 px holder, all but invisible) so it can go to full screen as itself
+  { const host = canvas.closest('.k3') || document.body, hold = document.createElement('div'); hold.className = 'k3-vhold'; hold.setAttribute('aria-hidden', 'true'); hold.appendChild(video); host.appendChild(hold); }
+  const player = createPlayer({ video, root: canvas.closest('.k3') || document.body,   // round H: the big screen is the player in «ver»
+    fallback: () => { if (!cur || cur.soon) return; const ev = new CustomEvent('watch', { detail: cur }); ev.startAt = player.handOff(); document.dispatchEvent(ev); } });   // round I: no full screen at all — the page's player
   const posterTex = new THREE.Texture(); posterTex.colorSpace = THREE.SRGBColorSpace;
   const screenMat = new THREE.MeshBasicMaterial({ map: posterTex, toneMapped: false, transparent: true });
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), screenMat); scene.add(screen);
@@ -378,7 +381,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   }
   const UP_Y = new THREE.Vector3(0, 1, 0);
   function anPose() {   // round E (Task 7): in «ver», the wheel's sway turns the gaze about the camera (±8°, back to the centre in ~600 ms)
-    const P = poseOf(anCam); if (anCam === 'ver' && verSway) P.look = P.pos.clone().add(P.look.clone().sub(P.pos).applyAxisAngle(UP_Y, -THREE.MathUtils.degToRad(verSway))); return P; }
+    return poseOf(anCam); }   /* round I: no sway in «ver» */
   /* tweens: timed, logged like the timelines (name, start, end, took), several at once (the descent and the light run together) */
   const tweens = []; let slowmo = 1;            // tests only: slow motion, to measure a moving shape at an exact moment
   function tween(name, dur, fn) {
@@ -639,7 +642,6 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   // E2 (the creative chat's point 6, minor 15): the wheel is heard over the whole room — the hats' buttons and the portals' names too, not
   // only the canvas — and in every state of it the room takes the event (no page zoom, no sideways «back» in the browser); the filters' row
   // keeps its own sideways scroll. The case study (the page unlocked) keeps its wheel
-  let verSway = 0;
   (canvas.closest('.k3') || canvas.parentElement || canvas).addEventListener('wheel', e => {
     if (!(anMode || introOn || anDark) || !document.documentElement.classList.contains('stage-lock')) return;   // the hat and its dark too
     if (e.target && e.target.closest && e.target.closest('.k-filters')) return;
@@ -648,7 +650,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     if (anState === 'galeria') { anHint = false; flingF = null; const w = wheelLook(e);   // round F (Task 6): the touchpad takes over from a drag's inertia
       if (w.dfov) { galFov = clamp(camera.fov + w.dfov, 45, 75); galZoom = 1; return; }
       anYaw += w.dyaw; anPitch = clampPitch(anPitch + w.dpitch); return; }
-    if (anState === 'ver') { if (reduced()) return; const w = wheelLook(e); verSway = clamp(verSway + w.dyaw, -8, 8); }
+    /* round I: in «ver» the wheel no longer sways the screen (round E's ±8°) — the screen is the player and holds still */
   }, { passive: false });
   /* the gallery: stops at the portals and the oculus; the centred portal lit at 100% playing its clip (a second video: the main
      screen goes to its poster meanwhile, one film at a time), the others at 55% on their posters */
@@ -659,7 +661,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   const STOPS = () => [...portalAngles().filter((a, k) => portalIn(k)), 0].sort((a, b) => a - b);
   const portalTone = (k, i) => k === i ? 1 : portalIn(k) ? 0.55 : 0.18;
   const pvideo = document.createElement('video'); pvideo.muted = true; pvideo.loop = true; pvideo.playsInline = true; pvideo.crossOrigin = 'anonymous'; pvideo.preload = 'auto';
-  const ptex = new THREE.VideoTexture(pvideo); ptex.colorSpace = THREE.SRGBColorSpace;
+  const ptex = new THREE.VideoTexture(pvideo); ptex.colorSpace = THREE.SRGBColorSpace; ptex.flipY = false;   // round I: the posters' UVs are the model's (glTF), as the still covers (round H) — the loops stood upside down
   function setPortalFocus(i) {
     if (i === anPortal) return; anPortal = i;
     AN.posters.forEach((o, k) => { const m = o.material; if (!m.userData.poster) m.userData.poster = m.map; m.map = k === i ? ptex : m.userData.poster; m.color.setScalar(portalTone(k, i)); m.needsUpdate = true; });
@@ -790,7 +792,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
 
   let anNoScreen = false, anStill = false;   // anStill: tests only — the measure of the shafts holds reduced motion's freeze
   let anLean = 0, lowFor = 0, anCountFrom = Infinity;   // the light amphitheatre's guard (see the frame loop): level 0, 1 or 2
-  const LEAN_RES = [1, 0.75, 0.6]; let anSlowTest = 0, anLeanNow = false;   // tests only: anSlowTest — ms of work added to each frame, as a slow GPU would; anLeanNow — the next level at the next frame
+  const LEAN_RES = [1, 0.75, 0.6, 0.5];   /* round I: step 3, only from the 24 fps and median guards */ let anSlowTest = 0, anLeanNow = false;   // tests only: anSlowTest — ms of work added to each frame, as a slow GPU would; anLeanNow — the next level at the next frame
   /* tests only: what the picture shows, pixel by pixel (an id pass: screen, water, hats, lamps, posters, sky, fog bank, the three
      rings of trees; the rest is the room), with the measures of §15 taken from the real frame */
   function measureAnfi() {
@@ -1343,14 +1345,19 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   // (a page held back — a hidden panel, a pause — not a slow card), a page not visible, and the hat until its mouth (the hat and the dive only
   // compile). The reserve, after the landing, visible and focused: a median frame over 250 ms across 5 s — the machine at 2–5 fps
   let anLanded = false, resv = [], resvT0 = 0, resvCheck = 0;
-  function slowNow() { if (!failed) { failed = true; fpsCb && fpsCb(); } }
+  // round I (I-DESIGN 3): in the amphitheatre a slow machine never leaves for a flat page (the old red stage) — it goes straight to step 3
+  // (half the resolution, the water's mirror off, half the sparks) and stays in the room; the mockup's comparison stages keep the callback
+  function slowNow(why) {
+    if (anMode) { if (anLean >= 3) return; anLean = 3; lowFor = 0; if (AN) { if (AN.lean) AN.lean(true, 3); setRes(); AN.setViewport(renderer.getContext().drawingBufferHeight, renderer.getPixelRatio()); }
+      magic.lean(true); log({ name: 'anfi-leve', nivel: 3, motivo: why }); return; }
+    if (!failed) { failed = true; fpsCb && fpsCb(); } }
   function guard(dt, raw, now, still) {
     const shown = document.visibilityState === 'visible';
-    if (!still && dt > 0 && raw <= 0.25 && shown && !introOn && !anDark) { if (1 / dt < 24) slowFor += dt; else slowFor = Math.max(0, slowFor - dt); if (slowFor > 2) slowNow(); }
+    if (!still && dt > 0 && raw <= 0.25 && shown && !introOn && !anDark) { if (1 / dt < 24) slowFor += dt; else slowFor = Math.max(0, slowFor - dt); if (slowFor > 2) { slowFor = 0; slowNow('24fps'); } }
     if (still || !shown || !document.hasFocus() || (anMode && !anLanded) || introOn) { resv.length = 0; resvT0 = 0; return; }
     if (!resvT0) resvT0 = now; resv.push([now, raw]); while (resv.length && now - resv[0][0] > 5000) resv.shift();
     if (now - resvT0 < 5000 || now - resvCheck < 250) return; resvCheck = now;
-    const d = resv.map(q => q[1]).sort((a, b) => a - b); if (d[d.length >> 1] > 0.25) slowNow();
+    const d = resv.map(q => q[1]).sort((a, b) => a - b); if (d[d.length >> 1] > 0.25) slowNow('mediana');
   }
   // round D, the owner's option (b): the amphitheatre goes light when the GPU cannot keep up — 2 s of frames under 50 fps, counted from
   // the entry into Work (round D3b; under the veil too), single hitches over 250 ms (the warm-up's compiles) left out — and stays light
@@ -1359,6 +1366,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   setHeavy(() => active && anMode && !introOn);   // round F (Task 10): the room being drawn is not a light moment for the cadence
   onFrame((dt, now) => {
     if (!active) return;
+    if (player.isFullscreen()) return;   // the final review: behind full screen nothing is drawn and no fps guard counts (a weak phone)
     tick();
     if (introOn) { runTweens(now); if (!introReady) return; introFrame();   // round E: the hat and the dive, before the room (round F: once its programs have linked)
       if (!waitLogged && entryWait()) { waitLogged = true; log({ name: 'espera', t: performance.now() }); }   // round F: the «Loading» seen
@@ -1377,7 +1385,6 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       if (magic.group.visible) { placeMagic(); magic.update(dt, camera); }   // round H: the magic follows the mouth, rises and fades
       if (strip && FS) stripTick(dt, now);   // round G: the strip's film (a gesture, a glide, its inertia, settling) and the centre's loop
       dimFrame();   // round F (Task 8): the room dims around the big screen, with the camera
-      if (verSway) verSway = Math.abs(verSway) < 0.01 || anState !== 'ver' ? 0 : damp(verSway, 0, 5, dt);   // round E: the sway goes back to the centre
       const P = anPose(); let pos = P.pos, look = P.look, fov = P.fov;
       if (anFrom && anCamK < 1) { const k = EASE.cam(anCamK); pos = anFrom.pos.clone().lerp(P.pos, k); look = anFrom.look.clone().lerp(P.look, k); fov = lerp(anFrom.fov, P.fov, k);
         const o = anFrom.open; if (o) { const ms = anCamK * o.dur; fov = ms < o.ms ? lerp(anFrom.fov, o.fov, EASE.cam(ms / o.ms)) : lerp(o.fov, P.fov, EASE.cam((ms - o.ms) / (o.dur - o.ms))); } }   // C2c: the lens opens first
@@ -1407,8 +1414,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     camera.lookAt(lerp(CAM.look.x, SCREEN.c.x, caseK), lerp(CAM.look.y, SCREEN.c.y, caseK), CAM.look.z);
     }
     if (!tl.render) camK = damp(camK, 0, 1000 / T_CAM_BACK * 3, dt);
-    // the screen floats ±4 cm over 7 s
-    const fl = still ? 0 : Math.sin(now / 1000 * Math.PI * 2 / 7) * 0.04;
+    // the screen floats ±4 cm over 7 s — round I: not in the amphitheatre, where the big screen is the player and holds still
+    const fl = still || anMode ? 0 : Math.sin(now / 1000 * Math.PI * 2 / 7) * 0.04;
     screen.position.copy(shown.pos).add(new THREE.Vector3(0, fl, 0)); screen.scale.setScalar(Math.max(0.001, shown.scale) * (anMode ? AN_SCALE : 1)); screenMat.opacity = shown.op; screen.visible = shown.op > 0.001 && !anNoScreen;
     if (anMode && AN) { AN.screenMat.uniforms.map.value = screenMat.map; AN.screenMat.uniforms.uVid.value = screenMat.map && screenMat.map.isVideoTexture ? 1 : 0; AN.screenMat.uniforms.uOp.value = shown.op;   // the shafts keep off the screen only while it shows (a negative size: no screen)
       if (AN.setNoScreen) AN.setNoScreen(screen.position, screen.visible ? SCREEN.w / 2 * screen.scale.x : -1, screen.visible ? SCREEN.h / 2 * screen.scale.y : -1); }
@@ -1631,7 +1638,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     portalBox(k) { return AN ? portalBoxPx(k) : null; }, get galZoom() { return galZoom; },
     get dragged() { return anDragged; },
     get anfiPitch() { return +anPitch.toFixed(3); }, portalAngles() { return AN ? portalAngles() : []; },   // round F (Task 6, tests): the gaze's tilt; each screen's yaw
-    get anfi() { return { mode: anMode, loaded: !!AN, cam: anCam, state: anState, fov: +camera.fov.toFixed(1), yaw: +anYaw.toFixed(1), portal: anPortal, uT: AN ? +AN.U.uT.value.toFixed(3) : null, mix: AN ? AN.mix : null, loadMs: AN ? AN.loadMs : null, readyMs: AN ? AN.readyMs : null, triangles: AN ? AN.triangles : null, film: anFilm.slice(0, 3), leve: anLean }; },
+    get anfi() { return { mode: anMode, loaded: !!AN, cam: anCam, state: anState, fov: +camera.fov.toFixed(1), yaw: +anYaw.toFixed(1), pitch: +anPitch.toFixed(2), portal: anPortal, uT: AN ? +AN.U.uT.value.toFixed(3) : null, mix: AN ? AN.mix : null, loadMs: AN ? AN.loadMs : null, readyMs: AN ? AN.readyMs : null, triangles: AN ? AN.triangles : null, film: anFilm.slice(0, 3), leve: anLean }; },
     anfiCam(n) {   // mockup bar and tests: a place at once (the entry cut short)
       ++entryId; introOn = false; anDark = false; anDarkSince = 0; anTextIn = true; flingF = null; finishTweens(); stripReset(); queue.length = 0; tl.render = null; running = false; hats.forEach(h => { h.userData.tilt = 0; h.userData.trick = 0; });   // a trick cut short: its hat at rest
       anCam = n || { chegada: 'lugar', lugar: 'galeria', galeria: 'ver', ver: 'chegada' }[anCam] || 'galeria'; anCamK = 1; anFrom = null; galZoom = 0;   // the final review: «ver» in the cycle; from the descent (or anything else) to the 360°
@@ -1859,6 +1866,22 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     },
     /* round H (Task 1), tests only: wall k shown a still that is white above and black below, through the covers' own path (setWallImage):
        its upper half brighter than its lower half (as the film's loop, which shows the right way up) — then its cover back */
+    /* round I (Task 1), tests only: wallProbe through the loop's own path — a canvas still (white above, black below) streamed into the
+       portal's video and drawn by its video texture, as the theme's loop is; the loop's source put back after */
+    async wallLoopProbe(k) {
+      const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 32); g.fillStyle = '#000'; g.fillRect(0, 32, 64, 32);
+      const o = AN.posters[k], m0 = o.material.map, was = pvideo.getAttribute('src'), st = c.captureStream(30);
+      pvideo.removeAttribute('src'); pvideo.srcObject = st; o.material.map = ptex; o.material.needsUpdate = true;
+      await pvideo.play().catch(() => {}); for (let i = 0; i < 40 && pvideo.readyState < 2; i++) await new Promise(r => setTimeout(r, 50));
+      for (let i = 0; i < 6; i++) { g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 32); await new Promise(r => requestAnimationFrame(r)); }
+      const m = measureAnfi(), cls = m._cls, lum = m._lum, P = m._names.indexOf('portais') + 1, b = portalBoxPx(k), kx = m.w / innerWidth, ky = m.h / innerHeight;
+      const x0 = Math.max(0, Math.floor(b.left * kx)), x1 = Math.min(m.w, Math.ceil(b.right * kx)), yT = m.h - b.top * ky, yB = m.h - b.bottom * ky, yM = (yT + yB) / 2;   // the buffer's rows go up
+      let up = 0, nu = 0, dn = 0, nd = 0;
+      for (let y = Math.max(0, Math.floor(yB)); y < Math.min(m.h, Math.ceil(yT)); y++) for (let x = x0; x < x1; x++) { const i = y * m.w + x; if (cls[i] !== P) continue; if (y > yM) { up += lum[i]; nu++; } else { dn += lum[i]; nd++; } }
+      const vw = pvideo.videoWidth || 0; st.getTracks().forEach(t => t.stop()); pvideo.srcObject = null; o.material.map = m0; o.material.needsUpdate = true;
+      if (was) { pvideo.src = was; pvideo.load(); const pr = pvideo.play(); if (pr && pr.catch) pr.catch(() => {}); }
+      return { cima: nu ? Math.round(up / nu * 1000) / 1000 : null, baixo: nd ? Math.round(dn / nd * 1000) / 1000 : null, px: nu + nd, video: vw };
+    },
     wallProbe(k) {
       const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 32); g.fillStyle = '#000'; g.fillRect(0, 32, 64, 32);
       const o = AN.posters[k], m0 = o.material.map, was = wallTex[k].image; setWallImage(k, c); o.material.map = wallTex[k]; o.material.needsUpdate = true;

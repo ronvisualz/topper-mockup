@@ -210,14 +210,20 @@ html.anfi-over .k3-wait { color: var(--paper-ink); background: var(--paper); pad
 .k3 .k-arrow { position: absolute; z-index: 3; }
 /* round H: the big screen's bar — under the screen's lower edge (player.js places it), the stage's ink on a black glass */
 .k3-player { position: absolute; z-index: 4; height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 10px; box-sizing: border-box; border-radius: var(--r-md, 10px);
-  background: rgba(0, 0, 0, .62); color: var(--stage-ink); font: 500 13px/1 var(--f); font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(4px); pointer-events: none;
-  transition: opacity 240ms var(--e-enter), transform 240ms var(--e-enter); }
+  background: rgba(0, 0, 0, .62); color: var(--stage-ink); font: 500 13px/1 var(--f); font-variant-numeric: tabular-nums; opacity: 0; pointer-events: none;
+  transition: opacity 240ms var(--e-enter); }   /* round I: a fade only — the bar holds its place, like the screen */
 .k3-player.on { opacity: 1; transform: none; pointer-events: auto; }
 .k3-player[hidden] { display: none; }   /* final review: out of «ver» no invisible controls in the tab order */
 .rm .k3-player { transition: none; transform: none; }
 .kp-btn { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
 .kp-btn:hover, .kp-btn:focus-visible { background: rgba(255, 255, 255, .14); }
 .kp-btn svg { width: 20px; height: 20px; fill: currentColor; }
+.kp-btn:disabled { opacity: .35; cursor: default; background: transparent; }   /* round I: ⛶ before the film knows its length */
+/* round I: the big screen's element, held in the page (1 px, all but invisible) so it can go to full screen as itself — the top layer shows it whole */
+.k3-vhold { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: .001; pointer-events: none; z-index: -1; }
+.k3-vhold video { width: 1px; height: 1px; }
+.k3-vhold video:fullscreen { width: 100%; height: 100%; background: #000; }
+.k3-vhold video:-webkit-full-screen { width: 100%; height: 100%; background: #000; }
 .kp-play .i-play, .kp-play.paused .i-pause { display: none; } .kp-play.paused .i-play { display: inline; }
 .kp-mute .i-off, .kp-mute.muted .i-on { display: none; } .kp-mute.muted .i-off { display: inline; }
 .kp-time, .kp-dur { flex: none; min-width: 3.2em; text-align: center; }
@@ -254,7 +260,30 @@ html.anfi-over .k3-wait { color: var(--paper-ink); background: var(--paper); pad
 .k3-cap-c { font: 500 13px/1.2 var(--f); letter-spacing: .08em; text-transform: uppercase; color: var(--stage-lbl); }
 .k3-cap-t { font: 600 clamp(20px, 1.8vw, 28px)/1.1 var(--f); letter-spacing: -.02em; color: var(--stage-ink); }
 .k3-soon { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; margin: 0; padding: 12px 20px; border-radius: 999px; border: 1px solid rgba(242, 241, 238, .35); background: rgba(12, 12, 16, .72); color: var(--stage-ink); font: 500 15px/1.2 var(--f); letter-spacing: .02em; }
-.k3-btheme { position: absolute; right: var(--gut-r); bottom: calc(env(safe-area-inset-bottom, 0px) + 6vh + 56px); z-index: 3; background: transparent; color: var(--stage-ink); border-color: rgba(242, 241, 238, .55); }
+/* round I: «Back to <theme>» is the hat — the Brand Kit's icon, small, beside the screen (on a phone in the title's row) */
+.k3-hatb { position: absolute; z-index: 3; width: 44px; height: 44px; padding: 7px 4px 9px; box-sizing: border-box; border: 0; border-radius: 50%; background: transparent; color: var(--stage-ink); cursor: pointer; opacity: .82; transition: opacity 160ms linear; }
+.k3-hatb svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
+.k3-hatb:hover, .k3-hatb:focus-visible { opacity: 1; } .k3-hatb:focus-visible { outline: 2px solid var(--stage-ink); outline-offset: 2px; }
+/* round I: the categories as text — no pills; the chosen one underlined like the menu's page; a shadow keeps them legible over the room */
+.k3 .k-filters { gap: 2px; }
+.k3 .k-filters .chip, .k3.in360 .k-filters .chip:not([aria-pressed="true"]) { min-height: 40px; padding: 0 10px; border: 0; border-radius: 0; background: transparent; color: var(--stage-ink2); font-size: 14px; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+.k3 .k-filters .chip[aria-pressed="true"] { background: transparent; color: var(--stage-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
+.k3 .k-filters .chip:hover { color: var(--stage-ink); } .k3 .k-filters .chip:focus-visible { outline: 2px solid var(--stage-ink); outline-offset: -2px; }
+/* round I, the regression (E3): in the room the screen can sit behind the categories — over a white frame the text alone was 1.9:1. One quiet
+   band of the stage's colour behind the row, hugging it (over the dark room it all but vanishes), the text in the stage's ink like the menu's
+   (the chosen one underlined): 4.65:1 over white. In «ver» the screen starts below them, so no band */
+.k3 .k3-top .k-filters { flex: 0 1 auto; position: relative; isolation: isolate; }
+.k3 .k3-top .k-filters::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 4px; background: rgba(12, 12, 16, .6); opacity: 0; transition: opacity 200ms linear; pointer-events: none; }
+.k3.in360 .k3-top .k-filters::before { opacity: 1; } .rm .k3 .k3-top .k-filters::before { transition: none; }
+.k3.in360 .k-filters .chip:not([aria-pressed="true"]) { color: var(--stage-ink); }
+/* round I: on a phone in «ver» the title leaves room on its right for ← → and the hat; a phone lying down drops the theme · client line */
+.k3.anfi.ver.ph .k3-text { top: var(--k3-below); bottom: auto; right: calc(var(--gut-r) + 140px); max-width: none; }
+/* the final review: on a phone in «ver» the arrows small — 36 px seen, 44 px to touch */
+.k3.ver.ph .k-arrow { width: 36px; height: 36px; font-size: 15px; } .k3.ver.ph .k-arrow::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+/* the final review: in «ver» the title and the categories' band are not the room's walls — a tap on them (not on a category) goes through to it */
+.k3.anfi.ver .k3-text { pointer-events: none; }
+.k3-top, .k3-top .k-filters { pointer-events: none; } .k3-top .k-filters > *, .k3-top .k3-count { pointer-events: auto; }
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 520px) { .k3.ver .k3-lbl { display: none; } }
 .k3-portals { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .k3-portal { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(242, 241, 238, .35); background: rgba(12, 12, 16, .55); color: var(--stage-ink2); font: 500 14px/1 var(--f); letter-spacing: .02em; cursor: pointer; white-space: nowrap; transition: opacity 420ms cubic-bezier(.35,0,0,1), color 420ms cubic-bezier(.35,0,0,1), border-color 420ms cubic-bezier(.35,0,0,1); }
 .k3-portal.focus { color: var(--stage-ink); border-color: var(--stage-ink); }
@@ -290,7 +319,7 @@ html.anfi-over .k3-wait { color: var(--paper-ink); background: var(--paper); pad
 .k3.in360 .k-filters .chip { transition: background-color 200ms linear, color 200ms linear; }
 /* round F (Task 6): in the 360° a finger turns the room — the page neither scrolls nor zooms under it */
 .k3.in360 { touch-action: none; }
-.k3.in360 .k-filters .chip:not([aria-pressed="true"]) { background: rgba(12, 12, 16, .6); }
+/* round I: the categories are text now — no pill behind them in the 360° (their shadow keeps them legible) */
 .k3-count { position: relative; }
 .k3-count::before { content: ""; position: absolute; inset: -8px -12px; border-radius: 999px; background: rgba(12, 12, 16, .6); opacity: 0; z-index: -1; pointer-events: none; }
 .k3.in360 .k3-count { color: var(--stage-ink); transition: color 200ms linear; }
@@ -310,7 +339,21 @@ html.anfi-over .k3-wait { color: var(--paper-ink); background: var(--paper); pad
 .k3-wait span, .veil-wait span { animation: k3dot 1.2s infinite; } .k3-wait span:nth-child(2), .veil-wait span:nth-child(2) { animation-delay: .2s; } .k3-wait span:nth-child(3), .veil-wait span:nth-child(3) { animation-delay: .4s; }
 @keyframes k3dot { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
 .rm .k3-wait span, .rm .veil-wait span { animation: none; }   /* E2 (minor 16): the same sign on the page's veil */
-.k3-note { margin: 0; padding: 12px var(--gut-r) 12px var(--gut-l); background: #18181d; color: var(--stage-ink2); font-size: 15px; position: relative; z-index: 7; }
+/* round I: the page with no 3D — the four themes and their films, on the Brand Kit's dark ground; its note under the header, never on it */
+.k-plain { background: var(--stage); color: var(--stage-ink); min-height: 100vh; min-height: 100svh; padding: calc(env(safe-area-inset-top, 0px) + 96px) var(--gut-r) 12vh var(--gut-l); box-sizing: border-box; }
+.k-plain .k3-note { margin: 0 0 28px; color: var(--stage-ink2); font-size: 14px; }
+.kp-list { display: grid; gap: 56px; max-width: 1280px; }
+.kp-theme h2 { font-size: clamp(26px, 3.2vw, 40px); letter-spacing: -.01em; margin: 0 0 18px; }
+.kp-films { list-style: none; margin: 0; padding: 0; display: grid; gap: 22px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.kp-film { all: unset; box-sizing: border-box; display: grid; gap: 6px; width: 100%; cursor: pointer; border-radius: var(--r-md, 10px); }
+.kp-film img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-md, 10px); background: #18181d; transition: opacity 200ms var(--e-enter); }
+.kp-film:hover img { opacity: .85; }
+.kp-film:focus-visible { outline: 2px solid var(--stage-ink); outline-offset: 4px; }
+.kp-client { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--stage-lbl); }
+.kp-title { font-size: 17px; font-weight: 500; }
+.kp-soon { margin: 0; color: var(--stage-ink2); font-size: 15px; }
+@media (max-width: 640px) { .kp-films { grid-template-columns: 1fr; } }
+#v-work.plain .c-case { display: none; }   /* the case study is no longer linked from Work */
 /* the yellow ending (mockup bar): act 6 on the signature yellow, wordmark, hat and text in black */
 .yellow-end #v-walk[data-act="6"] .w-paper { background: #ffc718; }
 .w-paper { transition: background .6s; }
@@ -444,8 +487,6 @@ html.anfi-over .k3-wait { color: var(--paper-ink); background: var(--paper); pad
   .k3-top .k-filters::-webkit-scrollbar { display: none; }
   .k3-top .k-filters button { flex: none; }
   .k3-back { bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
-  .k3-seat { bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
-  .k3-btheme { bottom: calc(env(safe-area-inset-bottom, 0px) + 68px); }
   .k3-gal { top: calc(env(safe-area-inset-top, 0px) + 186px); }
   .s-hdr .btn.sm { padding: 0 12px; }
   .h-hero { grid-template-columns: 1fr; min-height: 0; }

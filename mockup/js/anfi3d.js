@@ -344,25 +344,25 @@ async function loadNow() {
 
   /* the water: a planar mirror of everything above it, blurred, rippling, at most half the screen's brightness, dark to the rim */
   const water = new Reflector(new THREE.CircleGeometry(2.95, 72), { textureWidth: 512, textureHeight: 512, clipBias: 0.003,   // round D: 512 (it is blurred; at 1024 the forest drawn twice took the seat under 120 fps)
-    shader: { name: 'AnfiWater', uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, uT: { value: 0 } },
+    shader: { name: 'AnfiWater', uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, uT: { value: 0 }, uOff: { value: 0 } },   /* round I: uOff — step 3, no mirror */
       vertexShader: 'uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vW; void main(){ vUv = textureMatrix * vec4(position, 1.0); vW = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; varying vec4 vUv; varying vec3 vW;\n' + NOISE +
+      fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; uniform float uOff; varying vec4 vUv; varying vec3 vW;\n' + NOISE +
         'void main(){ vec3 v = normalize(cameraPosition - vW); float F = 0.02 + 0.98 * pow(1.0 - max(v.y, 0.0), 5.0);\n' +
         '  vec2 rp = (vec2(fbm(vW.xz * 1.6 + uT * 0.12), fbm(vW.zx * 1.6 - uT * 0.1)) - 0.5) * 0.007; vec2 s = vUv.xy / vUv.w + rp; vec3 c = vec3(0.0);\n' +
         '  for (int i = 0; i < 9; i++) { vec2 o = vec2(float(i - (i / 3) * 3) - 1.0, float(i / 3) - 1.0) * 0.0022; c += texture2D(tDiffuse, s + o).rgb; } c /= 9.0;\n' +
         // the ceiling (decision 8): never above half the screen — a soft knee from 0.08 to 0.15 linear (≈ 31% → 42% on screen)
-        '  c *= F; c = mix(c, 0.08 + 0.07 * (1.0 - exp(-(c - 0.08) / 0.07)), step(0.08, c)); float e = smoothstep(0.55, 1.0, length(vW.xz) / 2.95); c *= 1.0 - e * 0.95;\n' +
+        '  c *= F * (1.0 - uOff); c = mix(c, 0.08 + 0.07 * (1.0 - exp(-(c - 0.08) / 0.07)), step(0.08, c)); float e = smoothstep(0.55, 1.0, length(vW.xz) / 2.95); c *= 1.0 - e * 0.95;\n' +
         '  gl_FragColor = vec4(c, 1.0);' + CS } });
   water.name = 'SM_Stage_Water_R'; water.rotation.x = -Math.PI / 2; water.position.y = 0.306; group.add(water);
   // round D: the forest made the mirror the frame's dearest pass — while the camera stands still it is redrawn every other frame (it is
   // blurred and rippling: at 165 Hz half its rate is not seen), every frame while the camera moves, and never twice in one frame: a
   // frame's further passes (the tests' id pass, with flat colours) reuse the picture its first, ordinary pass made
   // the light amphitheatre (lean(true), the stage's guard on a slow GPU): the mirror leaves the trees out
-  let mirrorFrame = 0, mirrorDt = 16.7, mirrorT = null, mirrorLean = false;   // the frame count and the screen's frame interval (ms), from tick()
+  let mirrorFrame = 0, mirrorDt = 16.7, mirrorT = null, mirrorLean = false, mirrorOff = false;   // round I: mirrorOff — step 3, the mirror not drawn at all   // the frame count and the screen's frame interval (ms), from tick()
   { const draw = water.onBeforeRender, last = new THREE.Matrix4(), lastP = new THREE.Matrix4(); let drawnIn = -1;
     water.onBeforeRender = function (renderer, scene, camera, ...rest) {
       const moved = !last.equals(camera.matrixWorld) || !lastP.equals(camera.projectionMatrix); last.copy(camera.matrixWorld); lastP.copy(camera.projectionMatrix);
-      if (drawnIn === mirrorFrame || mirrorSkips(moved, mirrorFrame, mirrorDt)) return; drawnIn = mirrorFrame;
+      if (mirrorOff || drawnIn === mirrorFrame || mirrorSkips(moved, mirrorFrame, mirrorDt)) return; drawnIn = mirrorFrame;
       const hid = mirrorLean ? forest.filter(m => m.visible) : []; hid.forEach(m => { m.visible = false; });
       try { draw.call(this, renderer, scene, camera, ...rest); } finally { hid.forEach(m => { m.visible = true; }); } };
   }
@@ -540,7 +540,7 @@ async function loadNow() {
     setScreen(rgb) { U.uScr.value.set(rgb[0], rgb[1], rgb[2]); },        // the film's radiance (linear mean × emission), for its gloss
     setNoScreen(c, hw, hh) { uNoScr.value.set(c.x, c.y, c.z, 0); uNoHalf.value.set(hw, hh); },
     mirrorTarget() { return water.getRenderTarget(); },
-    lean(on) { mirrorLean = !!on; },   // the stage's warm-up compiles every material for it too (its variants are linear)
+    lean(on, nivel = 1) { mirrorLean = !!on; mirrorOff = !!on && nivel >= 3; water.material.uniforms.uOff.value = mirrorOff ? 1 : 0; },   // round I: step 3, the water its own dark colour   // the stage's warm-up compiles every material for it too (its variants are linear)
     setViewport(h, pr) { for (const s of lampSets) { s.mat.uniforms.uVH.value = h; s.mat.uniforms.uPR.value = pr; } if (shafts.userData.dustMat) shafts.userData.dustMat.uniforms.uVH.value = h * pr; },
     corePx, lampSets,
     // the strands and their tips light up for a work coming on (0 → 1 → 0 over 600 ms): 8% → 40% (decision of C2)

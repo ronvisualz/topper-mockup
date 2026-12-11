@@ -9,9 +9,9 @@ const fmt = t => { if (!isFinite(t) || t < 0) t = 0; const s = Math.floor(t % 60
 const readVol = () => { try { const v = parseFloat(sessionStorage.getItem(VOL_KEY)); return isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; } catch (e) { return 1; } };
 const saveVol = v => { try { sessionStorage.setItem(VOL_KEY, String(v)); } catch (e) {} };
 
-export function createPlayer({ video, root }) {
+export function createPlayer({ video, root, fallback = null }) {   // round I: fallback — the page's player, where no full screen exists
   const bar = root.querySelector('.k3-player'), q = s => bar.querySelector(s);
-  const playB = q('.kp-play'), muteB = q('.kp-mute'), track = q('.kp-track'), fill = q('.kp-fill'), buf = q('.kp-buf'), knob = q('.kp-knob'), tNow = q('.kp-time'), tDur = q('.kp-dur');
+  const playB = q('.kp-play'), muteB = q('.kp-mute'), fsB = q('.kp-fs'), track = q('.kp-track'), fill = q('.kp-fill'), buf = q('.kp-buf'), knob = q('.kp-knob'), tNow = q('.kp-time'), tDur = q('.kp-dur');
   let armed = false, inVer = false, volume = readVol(), wantSound = true, fadeT = null, lastMove = 0, dragging = false, shown = false;
   const hasGesture = () => armed;   // a gesture in Work this visit (a page opened straight into «ver» has none)
   function fadeTo(v, then) {
@@ -35,7 +35,24 @@ export function createPlayer({ video, root }) {
     track.setAttribute('aria-valuenow', String(Math.round(t))); track.setAttribute('aria-valuemax', String(ok ? Math.round(d) : 0)); track.setAttribute('aria-valuetext', fmt(t) + (ok ? ' of ' + fmt(d) : ''));
     playB.classList.toggle('paused', video.paused); playB.setAttribute('aria-label', video.paused ? 'Play' : 'Pause');
     const silent = video.muted || video.volume === 0; muteB.classList.toggle('muted', silent); muteB.setAttribute('aria-label', silent ? 'Sound on' : 'Mute');
+    if (fsB) fsB.disabled = !ok;   // round I: no full screen before the film knows its length
   }
+  /* round I (I-DESIGN 5): full screen as on YouTube — the big screen's own element (already playing, its data in: no second copy, nothing
+     to hand over, a first tap on an iPhone does not fail), with the device's own controls while it lasts; where a browser has none, the
+     page's player (fallback) from the same time */
+  let fsExitAt = 0, fsWasPlaying = false;   // the final review: iOS pauses its video as its own player closes — it plays on in «ver»
+  const fsNow = () => document.fullscreenElement === video || document.webkitFullscreenElement === video || !!video.webkitDisplayingFullscreen;
+  async function fullscreen() {
+    armed = true; wake(); if (!(video.duration > 0) || fsNow()) return null; fsWasPlaying = !video.paused;
+    const req = video.requestFullscreen || video.webkitRequestFullscreen;
+    if (req) { video.controls = true; try { await req.call(video); return 'nativo'; } catch (e) { video.controls = false; } }
+    if (video.webkitEnterFullscreen) { try { video.webkitEnterFullscreen(); return 'ios'; } catch (e) {} }
+    if (fallback) { fallback(); return 'leitor'; } return null;
+  }
+  function fsEnded() { if (fsNow()) return; if (video.controls) video.controls = false; fsExitAt = performance.now();
+    if (fsWasPlaying && video.paused && inVer) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); } fsWasPlaying = false; wake(); render(); }
+  document.addEventListener('fullscreenchange', fsEnded); document.addEventListener('webkitfullscreenchange', fsEnded); video.addEventListener('webkitendfullscreen', fsEnded);
+  function exitFullscreen() { if (!fsNow()) return false; const x = document.exitFullscreen || document.webkitExitFullscreen; if (x) { const pr = x.call(document); if (pr && pr.catch) pr.catch(() => {}); } else if (video.webkitExitFullscreen) video.webkitExitFullscreen(); return true; }
   function seek(t) { const d = video.duration; if (!isFinite(d) || !(d > 0)) return false; video.currentTime = Math.max(0, Math.min(d - 0.05, t)); wake(); render(); return true; }   // before the film knows its length: nothing moves
   function skip(dt) { return seek(video.currentTime + dt); }
   function toggle() { if (video.paused) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); } else video.pause(); wake(); render(); }
@@ -52,6 +69,7 @@ export function createPlayer({ video, root }) {
   track.addEventListener('keydown', e => { if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); skip(5); } else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); skip(-5); } });
   playB.addEventListener('click', e => { e.stopPropagation(); armed = true; toggle(); });
   muteB.addEventListener('click', e => { e.stopPropagation(); mute(); });
+  if (fsB) fsB.addEventListener('click', e => { e.stopPropagation(); fullscreen(); });
   bar.addEventListener('pointerdown', e => e.stopPropagation());   // the bar is not the room: no drag, no click outside
   for (const ev of ['timeupdate', 'durationchange', 'progress', 'play', 'pause', 'volumechange', 'loadedmetadata']) video.addEventListener(ev, render);
   // any gesture in Work arms the sound; inside it, the element is played (WebKit lets an element played in a gesture play with sound later)
@@ -81,7 +99,9 @@ export function createPlayer({ video, root }) {
   }
   const show = rect => sync(true, rect), hide = () => sync(false, null);
   return {
-    unlock, sync, show, hide, seek, skip, toggle, mute, handOff, resumeAt, wake, bar,
-    get state() { return { visivel: !bar.hidden && shown, emVer: inVer, som: !video.muted && video.volume > 0, volume: video.volume, tempo: video.currentTime, duracao: video.duration, pausa: video.paused, armado: armed, desbloqueios: unlocks }; }
+    unlock, sync, show, hide, seek, skip, toggle, mute, handOff, resumeAt, wake, bar, fullscreen, exitFullscreen,
+    isFullscreen: fsNow,   // the final review: the room is not drawn behind full screen
+    get fsJustEnded() { return performance.now() - fsExitAt < 700; },   // round I: the Esc that left full screen is not also «leave ver»
+    get state() { return { visivel: !bar.hidden && shown, emVer: inVer, som: !video.muted && video.volume > 0, volume: video.volume, tempo: video.currentTime, duracao: video.duration, pausa: video.paused, armado: armed, desbloqueios: unlocks, ecraInteiro: fsNow() }; }
   };
 }

@@ -64,8 +64,7 @@ export function fling(v0) {
 export const PITCH_MAX = 89;
 export const clampPitch = p => Math.max(-PITCH_MAX, Math.min(PITCH_MAX, p));
 
-// a wheel event → the turn it asks for. Two fingers on a touchpad come in pixels (deltaMode 0): across turns, along tilts (a swipe up
-// looks up); a classic mouse wheel comes in lines (deltaMode 1): it turns, step by step; a pinch comes with ctrlKey: the lens only
+// a wheel event → the turn it asks for. Two fingers on a touchpad come in pixels (deltaMode 0): both ways turn (round I); a classic mouse wheel comes in lines (deltaMode 1): it turns, step by step; a pinch comes with ctrlKey: the lens only
 // The final review: Chrome, Edge and Safari report a mouse wheel's notch in pixels too (deltaMode 0, deltaY ±100, wheelDeltaY ∓120) — a
 // notch is told from two fingers by being vertical only, large and whole (and, where the browser gives it, a multiple of 120 in
 // wheelDeltaY): it turns as a line does, 12° for 100 px (three lines)
@@ -74,5 +73,9 @@ export function wheelLook(e, k = { perPx: 0.15, perLine: 4, fovPerPx: 0.05 }) {
   if (e.deltaMode === 1) return { dyaw: (e.deltaY || e.deltaX || 0) * k.perLine, dpitch: 0, dfov: 0 };
   const dy = e.deltaY || 0, notch = !e.deltaX && Math.abs(dy) >= 50 && (e.wheelDeltaY != null ? e.wheelDeltaY !== 0 && e.wheelDeltaY % 120 === 0 : Number.isInteger(dy));
   if (notch) return { dyaw: dy * k.perLine * 3 / 100, dpitch: 0, dfov: 0 };
-  return { dyaw: (e.deltaX || 0) * k.perPx, dpitch: -(e.deltaY || 0) * k.perPx, dfov: 0 };
+  // round I (the owner: «Rodar em qualquer direção»): two fingers turn the room whichever way they go; along turns as across does (fingers
+  // up = fingers left, the way a page's own scroll goes), and tilting is left to a drag
+  // the final review: the larger axis leads — a diagonal (up-right, down-left) never cancels itself out
+  const dx = e.deltaX || 0, dy2 = e.deltaY || 0;
+  return { dyaw: (Math.abs(dx) >= Math.abs(dy2) ? dx : dy2) * k.perPx, dpitch: 0, dfov: 0 };
 }
