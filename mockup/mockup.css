@@ -208,6 +208,27 @@ html.anfi-over .k3-wait { color: var(--paper-ink); background: var(--paper); pad
 .k3-top { position: absolute; left: var(--gut-l); right: var(--gut-r); top: calc(env(safe-area-inset-top, 0px) + 72px); display: flex; justify-content: space-between; align-items: center; gap: 12px; z-index: 2; }
 .k3-count { white-space: nowrap; flex: none; margin: 0; color: var(--stage-lbl); font: 500 13px/1 var(--f); letter-spacing: .12em; font-variant-numeric: tabular-nums; }
 .k3 .k-arrow { position: absolute; z-index: 3; }
+/* round H: the big screen's bar — under the screen's lower edge (player.js places it), the stage's ink on a black glass */
+.k3-player { position: absolute; z-index: 4; height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 10px; box-sizing: border-box; border-radius: var(--r-md, 10px);
+  background: rgba(0, 0, 0, .62); color: var(--stage-ink); font: 500 13px/1 var(--f); font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(4px); pointer-events: none;
+  transition: opacity 240ms var(--e-enter), transform 240ms var(--e-enter); }
+.k3-player.on { opacity: 1; transform: none; pointer-events: auto; }
+.k3-player[hidden] { display: none; }   /* final review: out of «ver» no invisible controls in the tab order */
+.rm .k3-player { transition: none; transform: none; }
+.kp-btn { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.kp-btn:hover, .kp-btn:focus-visible { background: rgba(255, 255, 255, .14); }
+.kp-btn svg { width: 20px; height: 20px; fill: currentColor; }
+.kp-play .i-play, .kp-play.paused .i-pause { display: none; } .kp-play.paused .i-play { display: inline; }
+.kp-mute .i-off, .kp-mute.muted .i-on { display: none; } .kp-mute.muted .i-off { display: inline; }
+.kp-time, .kp-dur { flex: none; min-width: 3.2em; text-align: center; }
+.kp-track { position: relative; flex: 1 1 auto; height: 32px; cursor: pointer; touch-action: none; outline: none; }
+.kp-rail { position: absolute; left: 0; right: 0; top: 14px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .2); overflow: hidden; }
+.kp-buf, .kp-fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); }
+.kp-buf { background: rgba(255, 255, 255, .3); } .kp-fill { background: #fff; }
+.kp-knob { position: absolute; top: 10px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #fff; transform: scale(0); transition: transform 160ms var(--e-enter); }
+.kp-track:hover .kp-knob, .kp-track:focus-visible .kp-knob, .k3-player.on .kp-track:active .kp-knob { transform: none; }
+.kp-track:focus-visible .kp-rail { box-shadow: 0 0 0 2px rgba(255, 255, 255, .5); }
+@media (pointer: coarse) { .kp-knob { transform: none; } }
 .k3-hats { position: absolute; inset: 0; pointer-events: none; z-index: 3; }   /* round E: the hats are clickable in the 360°, over the portals' names */
 .k3-hat { position: absolute; pointer-events: auto; background: none; border: 0; border-radius: 50%; cursor: pointer; }
 .k3-hat:focus-visible { outline: 2px solid var(--hat-blue); }

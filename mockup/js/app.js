@@ -165,22 +165,25 @@ const lb = $('#lightbox'), lbv = $('#lbVideo');
 let lastFocus = null;
 const lbMsg = $('#lightbox .lb-msg'), lbFail = () => { if (!lb.hidden) lbMsg.hidden = false; };
 lbv.addEventListener('filmerror', lbFail); lbv.addEventListener('error', () => { if (lbv.getAttribute('src')) lbFail(); });   // final review: hls.js's fatal error, or the browser's own player's
-function openLightbox(p) {
+function openLightbox(p, startAt = 0) {
   if (!p || p.soon || !(p.film || p.clip)) return;   // final review: nothing to play (Film: «Coming soon»)
   lastFocus = document.activeElement; lbMsg.hidden = true;
   // round G: a portfolio film in HLS, every rung (the player has the whole window), with sound; a plain clip otherwise
   lbv.muted = false; lbv.poster = asset(p.poster); $('#lbTitle').textContent = p.video ? `${p.video.client} — ${p.video.title}` : p.title + ' — ' + p.cat;
-  lb.hidden = false; playFilm(lbv, asset(p.film || p.clip)).then(() => { if (!lb.hidden) { const pr = lbv.play(); if (pr && pr.catch) pr.catch(() => {}); } });
+  lb.hidden = false; if (startAt > 0) lbv.addEventListener('loadedmetadata', () => { try { lbv.currentTime = startAt; } catch (e) {} }, { once: true });   // round H: from where the big screen was
+  playFilm(lbv, asset(p.film || p.clip)).then(() => { if (!lb.hidden) { const pr = lbv.play(); if (pr && pr.catch) pr.catch(() => {}); } });
   $('#lbClose').focus();
 }
 function closeLightbox(silent) {
   if (lb.hidden) return;
+  const back = { t: lbv.currentTime, volume: lbv.volume, muted: lbv.muted };   // round H: the big screen goes on from here
   lb.hidden = true; lbv.pause(); stopFilm(lbv); lbv.removeAttribute('src'); lbv.load();
   if (!silent && lastFocus) lastFocus.focus();
+  document.dispatchEvent(new CustomEvent('watchclosed', { detail: back }));
 }
-document.addEventListener('watch', e => openLightbox(e.detail));
+document.addEventListener('watch', e => openLightbox(e.detail, e.startAt || 0));
 $('#lbClose').addEventListener('click', () => closeLightbox());
-addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !lb.hidden) { e.preventDefault(); closeLightbox(); } });   /* final review: spent, so the stage does not also act on it */
 
 /* ── mockup bar ── */
 const bar = $('#mbar');

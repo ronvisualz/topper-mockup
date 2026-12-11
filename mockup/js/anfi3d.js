@@ -397,10 +397,12 @@ async function loadNow() {
 
   /* the screen as Blender shows it: the film as an emission of strength 5 (B2), through the same colour table */
   const screenMat = new THREE.ShaderMaterial({ transparent: true, toneMapped: false,
-    uniforms: { map: { value: null }, uOp: { value: 1 }, uEmit: { value: 5 }, uLut: { value: LUT }, uLutR: { value: new THREE.Vector2(info.lut.lo, info.lut.hi) }, uLutS: { value: LUTS } },
+    uniforms: { map: { value: null }, uVid: { value: 0 }, uOp: { value: 1 }, uTrue: { value: 1 }, uEmit: { value: 5 }, uLut: { value: LUT }, uLutR: { value: new THREE.Vector2(info.lut.lo, info.lut.hi) }, uLutS: { value: LUTS } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'uniform sampler2D map; uniform float uOp; uniform float uEmit; uniform highp sampler3D uLut; uniform vec2 uLutR; uniform vec2 uLutS; varying vec2 vUv;\n' +
-      'void main(){ vec3 lin = texture2D(map, vUv).rgb * uEmit; vec3 t = clamp((log2(max(lin, vec3(1e-7)) / 0.18) - uLutR.x) / (uLutR.y - uLutR.x), 0.0, 1.0);\n' +
+    fragmentShader: 'uniform sampler2D map; uniform float uVid; uniform float uOp; uniform float uTrue; uniform float uEmit; uniform highp sampler3D uLut; uniform vec2 uLutR; uniform vec2 uLutS; varying vec2 vUv;\n' +
+      'void main(){ vec3 tx = texture2D(map, vUv).rgb; if (uVid > 0.5) tx = mix(pow(tx * 0.9478672986 + vec3(0.0521327014), vec3(2.4)), tx * 0.0773993808, vec3(lessThanEqual(tx, vec3(0.04045))));   /* round H: a video texture reaches a ShaderMaterial still sRGB-encoded (three decodes it only in its own materials) */\n' +
+      '  if (uTrue > 0.5) { gl_FragColor = linearToOutputTexel(vec4(tx, uOp)); return; }   /* round H: the film as its file (the owner: «like an old TV» through the colour table at ×5) */\n' +
+      '  vec3 lin = tx * uEmit; vec3 t = clamp((log2(max(lin, vec3(1e-7)) / 0.18) - uLutR.x) / (uLutR.y - uLutR.x), 0.0, 1.0);\n' +
       '  gl_FragColor = vec4(texture(uLut, t * uLutS.x + uLutS.y).rgb, uOp); }' });
   function setPosters(textures) { posters.forEach((o, i) => { const t = textures[i % textures.length]; o.material = new THREE.MeshBasicMaterial({ toneMapped: false, map: t, side: THREE.DoubleSide, userData: { dimPoster: true }, color: new THREE.Color(0.55 * U.uDim.value, 0.55 * U.uDim.value, 0.55 * U.uDim.value) }); }); }
   function setMix(k) {                                     // 0 «aberto» → 1 «sessão»
@@ -553,9 +555,10 @@ async function loadNow() {
       const r = (shellHex >> 16 & 255) / 255, g = (shellHex >> 8 & 255) / 255, b = (shellHex & 255) / 255, Ld = 0.2126 * r + 0.7152 * g + 0.0722 * b;   // the brand colour's luminance on screen (sRGB values)
       const expo0 = 0.17 / (0.72 * Ld), m = new THREE.ShaderMaterial({ vertexColors: true, toneMapped: false, userData: { expo0 },
         uniforms: { uExpo: { value: expo0 * dimHat }, uOn: { value: 0 }, uKey: { value: new THREE.Vector3(0, 0.55, -1).normalize() }, uFill: { value: new THREE.Vector3(-0.3, 0.35, 1).normalize() } },
-        vertexShader: 'varying vec3 vC; varying vec3 vN; void main(){ vC = color; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        // round H: the vertex step through three's own chunk, so the stage can add its trim step (stage3d trimFirst) as for its other hats
+        vertexShader: 'varying vec3 vC; varying vec3 vN; void main(){ vC = color; vN = normalize(mat3(modelMatrix) * normal); vec3 transformed = position;\n#include <project_vertex>\n}',
         fragmentShader: 'uniform float uExpo; uniform float uOn; uniform vec3 uKey; uniform vec3 uFill; varying vec3 vC; varying vec3 vN;\n' +
-          'void main(){ vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n; vec3 s = pow(max(vC, vec3(0.0)), vec3(1.0 / 2.2));\n' +
+          'void main(){ vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n; vec3 s = pow(max(vC, vec3(0.0)), vec3(1.0 / 2.2)); /*HAT_TRIM*/\n' +
           '  float sh = min(1.0, 0.42 + 0.48 * max(dot(n, uKey), 0.0) + 0.3 * max(dot(n, uFill), 0.0));\n' +
           '  gl_FragColor = vec4(min(s * sh * uExpo * (1.0 + 0.3 * uOn), vec3(1.0)), 1.0); }' });
       hatMats.push(m); return m;   // round F (Task 8): its exposure follows the dimming (setDim)

@@ -19,12 +19,12 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   k3.insertAdjacentHTML('beforeend', '<p class="k3-cap" hidden><span class="k3-cap-c"></span><span class="k3-cap-t"></span></p><p class="k3-soon" role="status" hidden>Film — Coming soon</p><p class="k3-hint" hidden></p><p class="k3-wait" role="status" hidden>Loading<span>.</span><span>.</span><span>.</span></p><div class="k3-veil" aria-hidden="true"></div>');
   const capEl = $('.k3-cap', root), capC = $('.k3-cap-c', root), capT = $('.k3-cap-t', root), soonEl = $('.k3-soon', root), bthemeB = $('.k3-btheme', root);   // round G: the strip's caption, Film's note, «Back to <theme>»
   const hintEl = $('.k3-hint', root), waitEl = $('.k3-wait', root), veilEl = $('.k3-veil', root), hdrEl = $('.s-hdr', root);
-  let veilOn = false, veilOp = 0, veilOpW = -1, veilH = -1;   // E3 (point 1): the veil at the top, see onFrame
+  let veilOn = false, veilOp = 0, veilOpW = -1, veilH = -1, verTextH = 96;   // E3 (point 1): the veil at the top, see onFrame
   // its gradient is an image, drawn once here at the veil's own size (16 × 200 px; a 1 px-wide one was drawn as a flat band, no fade): a CSS
   // gradient's first draw over the canvas cost a 115–127 ms frame on a browser's first entry, and drawn early in the hat's dark instead it
   // made the cold entry ~130 ms longer; an image costs neither
   { const cv = document.createElement('canvas'); cv.width = 16; cv.height = 200; const g = cv.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 200);
-    gr.addColorStop(0, 'rgba(12, 12, 16, .58)'); gr.addColorStop(0.7, 'rgba(12, 12, 16, .58)'); gr.addColorStop(1, 'rgba(12, 12, 16, 0)'); g.fillStyle = gr; g.fillRect(0, 0, 16, 200);
+    gr.addColorStop(0, 'rgba(12, 12, 16, .66)'); gr.addColorStop(0.7, 'rgba(12, 12, 16, .66)');   /* round H: .58 → .66 — the screen now shows the film's true white */ gr.addColorStop(1, 'rgba(12, 12, 16, 0)'); g.fillStyle = gr; g.fillRect(0, 0, 16, 200);
     veilEl.style.backgroundImage = `url(${cv.toDataURL()})`; veilEl.style.backgroundSize = '100% 100%'; }
   portalsEl.innerHTML = PROJECTS.map((p, i) => `<button type="button" class="k3-portal" data-k="${i}">${esc(p.title)}</button>`).join('');
   const anState = () => s3 && s3.anfi.mode ? s3.anfi.state : null;
@@ -93,7 +93,8 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
     const k = PROJECTS.findIndex(p => p.key === filter); if (k < 0) return; const st = anState();
     if (st === 'galeria') s3.turnToPortal(k); else if (st === 'ver') { s3.lookAround(); setTimeout(() => { if (anState() === 'galeria') s3.turnToPortal(k); }, 1100); }
   });
-  $('.k3 .st-watch', root).addEventListener('click', () => { if (s3 && s3.current) document.dispatchEvent(new CustomEvent('watch', { detail: s3.current })); });
+  $('.k3 .st-watch', root).addEventListener('click', () => { if (!s3 || !s3.current) return; const ev = new CustomEvent('watch', { detail: s3.current }); ev.startAt = s3.player.handOff(); document.dispatchEvent(ev); });   // round H: the player starts where the big screen was
+  document.addEventListener('watchclosed', e => { if (s3 && active && mode === '3d') s3.player.resumeAt(e.detail.t, e.detail); });
   $('.k3 .st-case', root).addEventListener('click', e => { e.preventDefault(); if (!s3) return; s3.caseStudy(true).then(() => { document.documentElement.classList.remove('stage-lock'); back.hidden = false; back.focus({ preventScroll: true }); }); });
   back.addEventListener('click', () => { scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }); back.hidden = true; document.documentElement.classList.add('stage-lock'); s3 && s3.caseStudy(false); });
   // round F (Task 7): the cursor's place for the edge turn — a mouse or touchpad only (a finger or a pen sends none), and none out of the window
@@ -101,11 +102,21 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   addEventListener('pointermove', e => edge(e.pointerType === 'mouse' ? e.clientX : null, e.clientY, e.target, e.buttons), { passive: true });   // final review: a button held is a drag, not the edge
   addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') edge(null); }, { passive: true });
   document.documentElement.addEventListener('mouseleave', () => edge(null)); addEventListener('blur', () => edge(null));
+  // round H: any gesture in Work arms the big screen's sound (player.unlock runs inside it, as Safari asks)
+  const arm = () => { if (active && mode === '3d' && s3) s3.player.unlock(); };
+  root.addEventListener('pointerdown', arm, true); root.addEventListener('click', arm, true); addEventListener('keydown', arm, true);
   addEventListener('keydown', e => {
+    if (e.defaultPrevented) return;   /* final review: an Esc that closed «Watch the film» does not also leave «ver» */
     if (!active || mode !== '3d' || document.getElementById('lightbox').hidden === false || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (anState() === 'fita') { const k = e.key;   // round G: the strip — ← → (↑ ↓) a frame, Enter the centre's, Esc out
       if (k === 'ArrowRight' || k === 'ArrowDown') { e.preventDefault(); s3.stripStep(1); } else if (k === 'ArrowLeft' || k === 'ArrowUp') { e.preventDefault(); s3.stripStep(-1); }
       else if (k === 'Enter') { e.preventDefault(); s3.stripChoose(); } else if (k === 'Escape') { e.preventDefault(); s3.stripClose(); } return; }
+    if (anState() === 'ver' && back.hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {   /* final review: with the case study open the keys scroll the page */   // round H: in «ver» the keys are the film's, as on YouTube
+      const P = s3.player, k = e.key, onBtn = !!e.target.closest('button, a, [role=slider]'), d = P.state.duracao;
+      const act = k === 'PageDown' ? () => s3.step(1) : k === 'PageUp' ? () => s3.step(-1) : k === 'ArrowRight' ? () => P.skip(5) : k === 'ArrowLeft' ? () => P.skip(-5)
+        : k === 'l' || k === 'L' ? () => P.skip(10) : k === 'j' || k === 'J' ? () => P.skip(-10) : k === 'm' || k === 'M' ? () => P.mute()
+        : (k === 'k' || k === 'K' || (k === ' ' && !onBtn)) ? () => P.toggle() : /^[0-9]$/.test(k) ? () => { if (d > 0) P.seek(d * +k / 10); } : null;
+      if (act) { e.preventDefault(); act(); P.wake(); return; } }
     if (e.key === 'ArrowRight') { e.preventDefault(); s3.step(1); }
     if (e.key === 'ArrowLeft') { e.preventDefault(); s3.step(-1); }
     const st = anState();
@@ -144,8 +155,10 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
       else { const side = q.side < 0 ? 'l' : 'r'; b.classList.add('edge'); b.classList.toggle('left', side === 'l'); b.classList.toggle('right', side === 'r'); if (b.dataset.lbl !== side) { b.dataset.lbl = side; b.innerHTML = side === 'l' ? '<span aria-hidden="true">← </span>' + esc(t) : esc(t) + '<span aria-hidden="true"> →</span>'; }
         b.style.left = (side === 'l' ? 12 : innerWidth - 12) + 'px'; b.style.top = (edgeTop + edgeY[side] * 52) + 'px'; if (!quiet) edgeY[side]++; } }); }
     const r = s3.screenRect(), ph = isPhone(), midY = gal ? innerHeight / 2 : (r.top + r.bottom) / 2;
-    if ((st === 'lugar' || st === 'ver') && !ph) {   // C2b: the text starts 10 px under the screen; C2c: its left edge on the screen's (round E: in «ver» too — never on the film)
-      text.style.setProperty('--k3-below', Math.round(r.bottom + 10) + 'px'); text.style.setProperty('--k3-left', Math.round(r.left) + 'px'); }
+    s3.player.sync(st === 'ver', r);   // round H: the bar under the screen in «ver»
+    if (st === 'ver' || st === 'lugar') verTextH = text.offsetHeight || verTextH; s3.setVerRoom(hdrEl.getBoundingClientRect().bottom + 12, 58 + verTextH + 16);   /* final review: every frame, so the first «ver» lands on it */
+    if ((st === 'lugar' || st === 'ver') && !ph) {   // C2b: the text starts 10 px under the screen; C2c: its left edge on the screen's (round E: in «ver» too — never on the film); round H: in «ver» under the bar
+      text.style.setProperty('--k3-below', Math.round(r.bottom + (st === 'ver' ? 58 : 10)) + 'px'); text.style.setProperty('--k3-left', Math.round(r.left) + 'px'); }
     // E2 (the creative chat's point 4): in the 360°, while the screen is in the frame (≥ 60 % of it in the window, room under it), the work's
     // category and title under it — no buttons, never on the film; gone as the screen leaves the frame
     // the final review of E2: compact on the whole 360° side (going, choosing, coming back too) — out of it the full block (its line and
