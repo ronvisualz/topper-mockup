@@ -9,11 +9,13 @@
    «no lugar» (the rest), joined by a 2 400 ms descent; the phone has one. The hats are the brand hat (≤ 3 000 triangles). */
 import * as THREE from 'three';
 import { clamp, lerp, fit, damp, EASE, onFrame, frameStats, setHeavy, log, isPhone } from './util.js';
-import { asset } from './data.js';
+import { asset, media } from './data.js';
 import { loadTheatre, loadHat, paintHat } from './theatre3d.js';
 import { loadAnfi } from './anfi3d.js';
 import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch, ovalTurn } from './anfie.js';
 import { createCloth, smoothGrid, gridNormals } from './silkcloth.js';
+import { playFilm, stopFilm, filmOf } from './film.js';
+import { createFilmStrip, buildAtlas, MOUTH_IN } from './filmstrip.js';
 
 const RED = 0xe02727;
 const HAT_COLOURS = [0xfbae9c, 0x81cfe3, 0xffc718, 0x2f77b1, 0xe02727, 0x2a7928];   // Brand Kit order: pink, light blue, yellow, blue, red, green
@@ -295,7 +297,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       const t0 = performance.now();
       anLoading = loadAnfi().then(a => {
         AN = a; AN.group.visible = false; scene.add(AN.group);
-        const ld = new THREE.TextureLoader(); AN.setPosters(projects.map(p => { const t = ld.load(asset(p.poster)); t.colorSpace = THREE.SRGBColorSpace; return t; }));
+        // round G: the walls start on a dark placeholder (their programs compiled with the room); each theme's cover comes after the landing
+        AN.setPosters(wallTex);
         AN.readyMs = Math.round(performance.now() - t0); log({ name: 'anfi-ready', ms: AN.readyMs }); return AN;
       }).catch(e => { console.warn('[mockup] amphitheatre unavailable', e); return null; });
     }
@@ -363,7 +366,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
      else. The change rides the camera's own journey (its eased progress), so it follows every way into and out of «ver» */
   let DIM_VER = 0.2, dimU0 = 0, dimU = 0; const DIM_HAT = 0.6;
   function dimFrame() {
-    if (!AN || !AN.setDim) return; const end = anCam === 'ver' ? 1 : 0, u = anFrom && anCamK < 1 ? lerp(dimU0, end, EASE.cam(anCamK)) : end; dimU = u;
+    if (!AN || !AN.setDim) return; const end = anCam === 'ver' ? 1 : 0, u = Math.max(anFrom && anCamK < 1 ? lerp(dimU0, end, EASE.cam(anCamK)) : end, stripDim); dimU = u;   // round G: the strip open dims the room as «ver» does
     const k = u >= 1 ? DIM_VER : u <= 0 ? 1 : lerp(1, DIM_VER, u), h = u >= 1 ? DIM_HAT : u <= 0 ? 1 : lerp(1, DIM_HAT, u), d = AN.dim;
     if (d.k !== k || d.hatK !== h) AN.setDim(k, h);
   }
@@ -502,7 +505,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   function anLand(p, carried) {     // the 360° at eye height in the centre, facing the screen; the hint until the first move
     anState = 'galeria'; anCam = 'galeria'; anYaw = 0; anPitch = 0; galZoom = 0; anFrom = null; anCamK = 1; anHint = true; anTextIn = true;
     edgeOK = false;   // round F2, final review: a mouse moved during the entry does not turn the room at the landing — only a fresh move arms the oval
-    const t = performance.now(); log({ name: 'aterra', t }); log({ name: 'texto-entra', t }); anLanded = true;   // round F (Task 9): the guard's reserve from here
+    const t = performance.now(); log({ name: 'aterra', t }); log({ name: 'texto-entra', t }); anLanded = true; afterLanding();   // round F (Task 9): the guard's reserve from here
     if (carried) enqueue(() => chooseFrom360(p));
   }
   /* round F (F-PLANO Task 3): the room made ready — every program compiled, every picture and every mesh on the GPU, one full frame drawn,
@@ -526,6 +529,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     const mrt = AN.mirrorTarget ? AN.mirrorTarget() : null, inMirror = fn => { const rt = renderer.getRenderTarget(); renderer.setRenderTarget(mrt); try { return fn(); } finally { renderer.setRenderTarget(rt); } };
     if (!sliced) {
       try { renderer.compile(scene, camera); if (renderer.compileAsync) await renderer.compileAsync(scene, camera); if (mrt) inMirror(() => renderer.compile(scene, camera)); } catch (e) {}
+      try { warmStrip(); } catch (e) {}   // round G: the strip's and its hat's programs, under the veil (none new at the landing)
       const a = performance.now(); try { renderer.render(scene, camera); } catch (e) {} st.frameInteiro = Math.round(performance.now() - a); veilRes();
     } else {
       const objs = [], lights = [], texs = new Set(), isT = v => v && v.isTexture && !v.isVideoTexture && !v.isRenderTargetTexture;
@@ -558,13 +562,14 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       await Promise.all(screenW); if (id !== entryId) return;
       if (mrt) { if (!await ask(true, mirrorW)) return; await Promise.all(mirrorW); if (id !== entryId) return; }
       for (const o of objs) if ((kind = 'desenho ' + (o.name || (o.parent && o.parent.name) || o.type) + ':' + (o.geometry && o.geometry.attributes.position ? o.geometry.attributes.position.count : 0)) && !await piece(() => drawAlone([o]))) return;
+      kind = 'fita'; if (!await piece(() => warmStrip())) return;   // round G: the strip's and its hat's programs (none new at the landing)
       kind = 'frame'; if (!await piece(() => { const a = performance.now(); renderer.render(scene, camera); st.frameInteiro = Math.round(performance.now() - a); })) return;
     }
     silkC.visible = false; screen.visible = sv; burst.visible = false; st.programas = renderer.info.programs.length; log({ name: 'compilado', programas: st.programas });
     // the film too: playing, its first frame already on the GPU (it cost 176 ms in view) — at most 2.5 s
-    if (!carried) await new Promise(res => { if (!video.paused && video.readyState >= 2) return res(); const to = setTimeout(res, 2500); video.addEventListener('playing', () => { clearTimeout(to); res(); }, { once: true }); });
+    if (!carried && !filmWait) await new Promise(res => { if (!video.paused && video.readyState >= 2) return res(); const to = setTimeout(res, 2500); video.addEventListener('playing', () => { clearTimeout(to); res(); }, { once: true }); });
     if (id !== entryId) return;
-    kind = 'filme'; if (!await piece(() => { vtex.needsUpdate = true; renderer.initTexture(vtex); })) return; log({ name: 'filme-pronto', readyState: video.readyState });
+    kind = 'filme'; if (!filmWait && !await piece(() => { vtex.needsUpdate = true; renderer.initTexture(vtex); })) return;   // round G: none while the film waits for the landing log({ name: 'filme-pronto', readyState: video.readyState });
     // the final review of E2: the film's light read once here (its wait for the GPU hidden), so the room lands in it — not in the neutral
     // light that the first reading after the landing then changed
     if (!carried) { const src = screenMat.map === vtex ? video : posterTex.image;
@@ -611,6 +616,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     if (!(anMode || introOn || anDark) || !document.documentElement.classList.contains('stage-lock')) return;   // the hat and its dark too
     if (e.target && e.target.closest && e.target.closest('.k-filters')) return;
     e.preventDefault();
+    if (anState === 'fita') { if (strip && strip.phase === 'aberta' && !e.ctrlKey) { const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; strip.glide = null; sFling = null; FS.nudge((e.deltaMode === 1 ? d * 40 : e.deltaMode === 2 ? d * 800 : d) / 240); } return; }   // round G: the strip
     if (anState === 'galeria') { anHint = false; flingF = null; const w = wheelLook(e);   // round F (Task 6): the touchpad takes over from a drag's inertia
       if (w.dfov) { galFov = clamp(camera.fov + w.dfov, 45, 75); galZoom = 1; return; }
       anYaw += w.dyaw; anPitch = clampPitch(anPitch + w.dpitch); return; }
@@ -630,7 +636,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     if (i === anPortal) return; anPortal = i;
     AN.posters.forEach((o, k) => { const m = o.material; if (!m.userData.poster) m.userData.poster = m.map; m.map = k === i ? ptex : m.userData.poster; m.color.setScalar(portalTone(k, i)); m.needsUpdate = true; });
     pvideo.pause();
-    if (i >= 0) { const p = projects[i % projects.length]; pvideo.src = asset(p.clip); pvideo.load(); const pr = pvideo.play(); if (pr && pr.catch) pr.catch(() => {});
+    if (i >= 0) { const p = projects[i % projects.length], clip = p.coverClip != null ? p.coverClip : p.clip; if (clip) { pvideo.src = asset(clip); pvideo.load(); const pr = pvideo.play(); if (pr && pr.catch) pr.catch(() => {}); } else AN.posters[i].material.map = AN.posters[i].material.userData.poster;   // round G: the theme's loop on its wall («Coming soon»: the card stays)
       video.pause(); screenMat.map = posterTex; screenMat.needsUpdate = true; }                    // one film at a time
   }
   function galleryOff() {          // the portals back on their posters at 55%, the main film playing again
@@ -885,14 +891,39 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     cur = p; const id = ++loadId;
     const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { if (id !== loadId) return; if (posterTex.image && (posterTex.image.width !== im.width || posterTex.image.height !== im.height)) posterTex.dispose(); posterTex.image = im; posterTex.needsUpdate = true;   /* a poster of another size: the GPU copy is reallocated */ if (screenMat.map !== vtex || video.readyState < 2) { screenMat.map = posterTex; reflMat.uniforms.map.value = posterTex; screenMat.needsUpdate = true; } };
     im.src = asset(p.poster);
-    const ready = posterReady.get(p);   // C2b: a poster already decoded (the card's) goes on the screen in this same frame, never the last work's
+    const ready = posterReady.get(asset(p.poster));   // C2b: a poster already decoded (the card's) goes on the screen in this same frame, never the last work's
     if (ready) { if (posterTex.image && (posterTex.image.width !== ready.width || posterTex.image.height !== ready.height)) posterTex.dispose(); posterTex.image = ready; posterTex.needsUpdate = true; }
     screenMat.map = posterTex; reflMat.uniforms.map.value = posterTex; screenMat.needsUpdate = true;   // the poster until the new film plays
-    if (video.getAttribute('src') !== asset(p.clip)) { video.pause(); video.src = asset(p.clip); video.load(); }   // C2b: a film already loaded (under the veil) is not loaded again
-    const pr = video.play(); if (pr && pr.catch) pr.catch(() => {});
+    // round G: a theme's film in HLS (≤ 720p: a texture), a plain clip otherwise; a film already given is not given again (C2b). In the
+    // amphitheatre's entry the film waits for the landing (its poster meanwhile): nothing of it in the room's own load
+    const want = p.film ? asset(p.film) : p.clip ? asset(p.clip) : '';
+    if (filmOf(video) !== want || filmWait) { video.pause(); if (p.film && anMode && !anLanded) { filmWait = want; stopFilm(video); video.removeAttribute('src'); video.load(); }
+      else { filmWait = null; playFilm(video, want, { maxHeight: 720 }).then(() => { if (cur === p && want) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); } }); } }
+    else if (want) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); }
     onShown && onShown(p, list.indexOf(p), list.length);
   }
   video.addEventListener('playing', () => { screenMat.map = vtex; reflMat.uniforms.map.value = vtex; screenMat.needsUpdate = true; });
+  /* round G: what waits for the landing — the big screen's film (HLS), then the walls' covers, one per idle moment (each a texture upload) */
+  let filmWait = null, wallsDone = false;
+  const wallTex = projects.map(() => { const c = document.createElement('canvas'); c.width = c.height = 2; const g = c.getContext('2d'); g.fillStyle = '#0c0c10'; g.fillRect(0, 0, 2, 2); const t = new THREE.Texture(c); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; });
+  // round G (Task 4): each of these is a 40–70 ms frame (hls.js read and started, a cover's upload, a strip's picture built and uploaded):
+  // one at a time, with the room at rest — REST_MS after the landing, REST_GAP apart, never in a gesture, its inertia, a tween or the strip
+  const REST_MS = 900, REST_GAP = 300, restQ = []; let restT = 0, restTimer = 0, landT = 0;
+  function atRest(f) { restQ.push(f); if (!restTimer) restTimer = setTimeout(restTick, 150); }
+  function restTick() {
+    restTimer = 0; if (!restQ.length) return; const now = performance.now();
+    const ok = active && anLanded && anState !== 'entrada' && dragId == null && !flingF && !busy() && !strip && now - landT >= REST_MS && now - restT >= REST_GAP;
+    if (ok) { restT = now; const f = restQ.shift(); try { f(); } catch (e) {} }
+    if (restQ.length) restTimer = setTimeout(restTick, ok ? REST_GAP : 150);
+  }
+  function afterLanding() {
+    landT = performance.now();
+    if (filmWait) atRest(() => { if (!filmWait) return; const u = filmWait, p = cur; filmWait = null; playFilm(video, u, { maxHeight: 720 }).then(() => { if (cur === p) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); } }); });
+    projects.forEach(posterOf);   // the cards' posters, now the room is down (decoded off the main thread)
+    if (wallsDone) return; wallsDone = true;
+    projects.forEach((p, k) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.decoding = 'async'; im.onload = () => atRest(() => { const t = wallTex[k]; if (t.image && (t.image.width !== im.width || t.image.height !== im.height)) t.dispose(); t.image = im; t.needsUpdate = true; try { renderer.initTexture(t); } catch (e) {} }); im.src = asset(p.cover || p.poster); });
+    atRest(() => projects.forEach(p => { if (p.theme && p.theme.videos.length) stripPosters(p); }));   // round G: the strips' small posters (each strip's picture built at rest too)
+  }
 
   /* timelines */
   const tl = { name: null, t: 0, dur: 0, start: 0, render: null, done: null };
@@ -921,7 +952,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
      poster, then its film) and the title changes. */
   let card = null, cardTex = null, cardLoad = 0;
   const posterImg = new Map(), posterReady = new Map();     // every work's poster, decoded ahead: the card leaves the hat the moment it is clicked
-  function posterOf(p) { if (!posterImg.has(p)) { const im = new Image(); im.crossOrigin = 'anonymous'; im.src = asset(p.poster); posterImg.set(p, (im.decode ? im.decode().then(() => im, () => im) : new Promise(r => { im.onload = im.onerror = () => r(im); })).then(x => { if (x.naturalWidth) posterReady.set(p, x); return x; })); } return posterImg.get(p); }
+  // round G (final review): keyed by the poster's address — a theme's item changes its poster with the video chosen
+  function posterOf(p) { const u = asset(p.poster); if (!posterImg.has(u)) { const im = new Image(); im.crossOrigin = 'anonymous'; im.src = u; posterImg.set(u, (im.decode ? im.decode().then(() => im, () => im) : new Promise(r => { im.onload = im.onerror = () => r(im); })).then(x => { if (x.naturalWidth) posterReady.set(u, x); return x; })); } return posterImg.get(u); }
   // round E: hi — the hat it comes out of (drawn by lot, or the one clicked); none: the work's own. E2: follow(t, cardPosition, landed) —
   // called every frame of the flight (the camera that follows the card), and once more as it lands
   function cardFromHat(i, p, hi = null, follow = null) {
@@ -976,6 +1008,149 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       await Promise.race([landed, fly]); await camTo('ver', 1400, 'para-ver'); await fly;
     } else await camTo('ver', 1400, 'para-ver');
     galZoom = 0; anState = 'ver'; log({ name: 'ver', t: performance.now() });
+  }
+  /* round G (G-DESIGN «A fita», Task 3): a theme's wall clicked — a hat drawn by lot rises into the frame's lower right (the lower centre on
+     a phone), tips over toward the film, and the film comes out of its mouth (filmstrip.js) until the theme's first video is at the centre.
+     The strip and that hat are drawn over the room — a scene of their own, the depth cleared (held in front of the camera they would go into
+     the floor) — the room dimmed behind them as for «ver». Scrolling runs the film along its fixed path, in and out of the hat; the centre
+     frame plays its loop (one video at a time). A frame chosen: the film goes back into the hat, the hat down, the video to the big screen
+     («ver»). Esc or a click outside the strip and the hat: back to where it was opened from. Film (no videos): «Coming soon», no strip. */
+  const stripScene = new THREE.Scene(), stripRig = new THREE.Group(); stripRig.matrixAutoUpdate = false; stripScene.add(stripRig);
+  stripScene.add(new THREE.AmbientLight(0xffffff, 0.45 * Math.PI));
+  { const l = new THREE.DirectionalLight(0xfff1e2, 2.4); l.position.set(-1.2, 2.2, 1.0); l.target.position.set(0, 0, -3); stripRig.add(l, l.target); }
+  const proxyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, transparent: true });
+  const proxy = new THREE.Mesh(hats[0].geometry, proxyMat); proxy.visible = false; proxy.renderOrder = 4; stripRig.add(proxy);
+  let FS = null, strip = null, stripDim = 0, stripSoon = 0, sFling = null, sDrag = null, sWant = -1, sAt = 0;
+  const stripLast = new Map(), atlases = new Map(), onIdle = f => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 1500 }) : setTimeout(f, 200));
+  const svideo = document.createElement('video'); svideo.muted = true; svideo.loop = true; svideo.playsInline = true; svideo.crossOrigin = 'anonymous'; svideo.preload = 'auto';
+  const stex = new THREE.VideoTexture(svideo); stex.colorSpace = THREE.SRGBColorSpace;
+  svideo.addEventListener('playing', () => { if (FS && strip && +svideo.dataset.i === sWant) { FS.uni.uVid.value = stex; FS.uni.uVidIdx.value = sWant; FS.uni.uVidOn.value = 1; } });
+  function makeStrip() {
+    if (!FS) FS = createFilmStrip({ camera: { get aspect() { return camera.aspect; }, get fov() { return camera.fov; }, add: o => stripRig.add(o), remove: o => stripRig.remove(o) } });
+    return FS;
+  }
+  const syncRig = () => { stripRig.matrix.copy(camera.matrixWorld); stripRig.matrixWorldNeedsUpdate = true; stripRig.updateMatrixWorld(true); };
+  // a theme's small posters, at low priority (after the landing), packed into one texture once they are all in
+  function stripPosters(p) {
+    let a = atlases.get(p.key); if (a) return a;
+    const vids = p.theme.videos; a = { imgs: vids.map(() => null), tex: null, cols: 4, rows: Math.max(1, Math.ceil(vids.length / 4)), left: vids.length }; atlases.set(p.key, a);
+    vids.forEach((v, i) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.decoding = 'async'; try { im.fetchPriority = 'low'; } catch (e) {}
+      im.onload = im.onerror = () => { if (im.naturalWidth) a.imgs[i] = im; if (--a.left === 0) (strip && strip.p === p ? onIdle : atRest)(() => buildA(a)); }; im.src = asset(media(v.id, 'poster-s.jpg')); });
+    return a;
+  }
+  function buildA(a) {
+    const b = buildAtlas(a.imgs), old = a.tex; a.tex = b.tex; a.cols = b.cols; a.rows = b.rows; try { renderer.initTexture(a.tex); } catch (e) {}
+    if (FS && strip && atlases.get(strip.p.key) === a) { FS.uni.uAtlas.value = a.tex; FS.uni.uCols.value = a.cols; FS.uni.uRows.value = a.rows; }
+    if (old) old.dispose();
+  }
+  // the strip's and the hat's programs made ready while nothing happens (no compile at the first open)
+  function warmStrip() {
+    if (!anMode || !AN || strip) return; makeStrip(); FS.layout(); proxy.geometry = proxyGeo(0); FS.group.visible = proxy.visible = true; syncRig();
+    try { renderer.compile(stripScene, camera); } catch (e) {} FS.group.visible = proxy.visible = false;
+  }
+  // the hat in the camera's space (its mouth at the model's foot, −Y: a hat resting on its brim): from under the frame, upright, up to the strip's mouth (its mouth a little along the path, so the film
+  // starts inside it), tipped toward the film. fly: 0 → 1 (it rises over the first ¾, tips over from ⅓)
+  const _hu = new THREE.Vector3(0, -1, 0), _hq = new THREE.Quaternion(), _hq0 = new THREE.Quaternion(), _hc = new THREE.Vector3(), _hm = new THREE.Vector3();
+  function proxyPose(fly) {
+    const g = proxy.geometry; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox, k = (FS.tall ? 1.6 : 2.0) * FS.W / Math.max(1e-6, b.max.x - b.min.x), dir = FS.mouth.dir;   // the brim twice the film's width (the film fits the mouth); a phone's narrower
+    _hq.setFromUnitVectors(_hu, dir); _hc.set((b.min.x + b.max.x) / 2 * k, b.min.y * k, (b.min.z + b.max.z) / 2 * k).applyQuaternion(_hq);
+    _hm.copy(FS.mouth.pos).addScaledVector(dir, MOUTH_IN * FS.L).sub(_hc);                    // the hat's origin at its place by the strip
+    const f = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), z = -_hm.z, kp = EASE.cam(fit(fly, 0, 0.75)), kr = EASE.cam(fit(fly, 0.35, 1));
+    proxy.position.set(_hm.x, lerp(-f * z - (b.max.y - b.min.y) * k * 1.2, _hm.y, kp), _hm.z);
+    proxy.quaternion.copy(_hq0.identity()).slerp(_hq, kr); proxy.scale.setScalar(k);
+  }
+  // the hat seen close: the model cleaned as for the entry (cleanHat: no crack at the mouth's ring), painted in the stage hat's colour
+  const proxyGeos = new Map();
+  function proxyGeo(h) { if (!hatRaw) return hats[h].geometry; const c = HAT_COLOURS[h % HAT_COLOURS.length]; if (!proxyGeos.has(c)) proxyGeos.set(c, paintHat(hatClean || (hatClean = cleanHat(hatRaw)), c)); return proxyGeos.get(c); }
+  function playLoop(i) {
+    const v = strip.p.theme.videos[i]; sWant = i; FS.uni.uVidOn.value = 0; svideo.dataset.i = i;
+    svideo.src = asset(media(v.id, 'loop.mp4')); svideo.load(); const pr = svideo.play(); if (pr && pr.catch) pr.catch(() => {});
+  }
+  function stopLoop() { svideo.pause(); if (svideo.getAttribute('src')) { svideo.removeAttribute('src'); svideo.load(); } sWant = -1; sAt = 0; if (FS) FS.uni.uVidOn.value = 0; }
+  async function openStrip(p, back = false) {
+    if (!anMode || !AN || !p || strip || !(anState === 'galeria' || anState === 'ver')) return;
+    const vids = p.theme ? p.theme.videos : [];
+    if (!vids.length) { stripSoon = performance.now(); log({ name: 'fita-em-breve', t: stripSoon }); return; }
+    if (galZoom > 0) { anState = 'fita'; await unzoom(); await new Promise(r => requestAnimationFrame(r)); anState = 'galeria'; if (strip || !active) return; }   // final review: a zoomed wall's lens opens first — the strip is laid out at the lens it keeps
+    const from = anState; anState = 'fita'; anHint = false; flingF = null;
+    if (from === 'galeria') setPortalFocus(-1);
+    video.pause(); pvideo.pause();
+    makeStrip(); FS.layout(); FS.n = vids.length; const A = stripPosters(p); if (!A.tex) buildA(A);
+    FS.uni.uAtlas.value = A.tex; FS.uni.uCols.value = A.cols; FS.uni.uRows.value = A.rows; FS.uni.uVidOn.value = 0; FS.uni.uFade.value = 1;
+    const i0 = back && stripLast.has(p.key) ? Math.min(vids.length - 1, stripLast.get(p.key)) : 0, h = pickHat(lastHat, Math.min(4, hats.length)); lastHat = h;
+    proxy.geometry = proxyGeo(h); const s = strip = { p, h, from, phase: 'abre', fly: 0, glide: null }; hats[h].userData.away = true;
+    FS.offset = FS.shut; FS.hold(); FS.group.visible = true; proxy.visible = true; sWant = -1; sAt = 0;
+    log({ name: 'fita-abre', tema: p.key, chapeu: h, t: performance.now() });
+    tween('fita-luz', 700, t => { if (strip === s) stripDim = EASE.cam(t); });
+    await tween('fita-chapeu', 700, t => { s.fly = t; }); if (strip !== s) return;
+    const o1 = FS.offsetFor(i0), oS = FS.shut; await tween('fita-sai', 900, t => { FS.offset = lerp(oS, o1, EASE.cam(t)); FS.hold(); }); if (strip !== s) return;
+    FS.goTo(i0); s.phase = 'aberta'; log({ name: 'fita-aberta', t: performance.now() });
+  }
+  async function closeStrip(choice = null) {
+    if (anState !== 'fita' || !strip || strip.phase !== 'aberta') return;
+    const s = strip, p = s.p, vids = p.theme.videos; s.phase = 'fecha'; s.glide = null; sFling = null; stripLast.set(p.key, choice != null ? choice : FS.centreIndex()); stopLoop();
+    log({ name: 'fita-fecha', escolha: choice, t: performance.now() });
+    if (choice != null) posterOf({ poster: media(vids[choice].id, 'poster.jpg') });   // final review: the chosen video's poster decoded while the strip goes back
+    const o0 = FS.offset, oS = FS.shut; await tween('fita-recolhe', 500, t => { FS.offset = lerp(o0, oS, EASE.cam(t)); FS.hold(); }); if (strip !== s) return;
+    tween('fita-luz', 700, t => { if (strip === s || !strip) stripDim = 1 - EASE.cam(t); });
+    const down = tween('fita-desce', 600, t => { s.fly = 1 - t; });
+    if (choice != null) { p.video = vids[choice]; show(p); index = list.indexOf(p); if (anCam !== 'ver') await camTo('ver', 1400, 'para-ver'); }
+    await down; if (strip !== s) return;
+    FS.group.visible = false; proxy.visible = false; hats[s.h].userData.away = false; strip = null; if (choice != null) galZoom = 0;
+    if (choice != null) { anState = 'ver'; log({ name: 'ver', t: performance.now() }); return; }
+    anState = s.from; if (s.from === 'galeria') galleryOff(); else if (cur) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); }
+  }
+  function stripReset() {   // the strip gone at once (the mockup bar, the tests, leaving the page)
+    if (!strip && !stripDim) return; stopLoop(); if (strip) hats[strip.h].userData.away = false; strip = null; stripDim = 0; sFling = null; sDrag = null;
+    if (FS) FS.group.visible = false; proxy.visible = false;
+  }
+  function stepStrip(d) {   // ← → : the next frame to the centre, gliding
+    if (!strip || strip.phase !== 'aberta') return; sFling = null;
+    const base = strip.glide != null ? Math.round(strip.glide - FS.lo()) : FS.centreIndex(); strip.glide = FS.offsetFor(clamp(base + d, 0, FS.n - 1));
+  }
+  function stripTick(dt, now) {
+    if (strip.phase !== 'aberta') return;
+    if (sDrag != null) FS.hold();
+    else if (strip.glide != null) { FS.offset = FS.offset + (strip.glide - FS.offset) * (1 - Math.exp(-dt * 12)); FS.hold();
+      if (Math.abs(strip.glide - FS.offset) < 0.003) { FS.goTo(Math.round(strip.glide - FS.lo())); strip.glide = null; } }
+    else if (sFling) { FS.nudge(sFling.v * dt); sFling.v *= Math.exp(-dt / 0.3); if (Math.abs(sFling.v) < 0.4) sFling = null; }
+    FS.update(dt);
+    // the centre frame's loop, once the film has stood 200 ms with that frame at the centre
+    const i = FS.centreIndex(); if (FS.settled && strip.glide == null) { if (!sAt) sAt = now; if (now - sAt > 200 && sWant !== i) playLoop(i); } else sAt = 0;
+  }
+  function stripHit(x, y) {   // what is under a point of the window: a frame of the strip (its video's index), the strip's leader, the hat
+    const r = { strip: false, frame: -1, hat: false }; if (!FS || !strip) return r; syncRig();
+    const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
+    const a = ray.intersectObjects([FS.group.visible ? FS.mesh : null, proxy.visible ? proxy : null].filter(Boolean), false).find(h => h.object === proxy || (h.uv && FS.drawn(h.uv.x))); if (!a) return r;   // where there is film
+    if (a.object === proxy) { r.hat = true; return r; } r.strip = true; r.frame = a.uv ? FS.frameAt(a.uv.x) : -1; return r;
+  }
+  function stripClick(x, y) { const h = stripHit(x, y); if (h.frame >= 0) enqueue(() => closeStrip(h.frame)); else if (!h.strip && !h.hat) enqueue(() => closeStrip(null)); }
+  // a drag (a mouse or a finger) runs the film with it — to the right, forward; let go quickly, it goes on a little; a press that does not
+  // move (≤ 6 px) is a click: a frame chooses it, outside the strip and the hat closes it
+  room.addEventListener('pointerdown', e => {
+    if (!anMode || anState !== 'fita' || !strip || strip.phase !== 'aberta' || sDrag != null) return;
+    if (e.target !== canvas || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const id = e.pointerId, x0 = e.clientX, y0 = e.clientY, px = (FS.tall ? 0.66 : 0.25) * innerWidth, hist = [[performance.now(), 0]]; let last = x0, moved = false, acc = 0;
+    sDrag = id; strip.glide = null; sFling = null;
+    const mv = ev => { if (ev.pointerId !== id) return;
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) { moved = true; try { room.setPointerCapture(id); } catch (er) {} }
+      if (!moved || !strip) return; const d = (ev.clientX - last) / px; last = ev.clientX; acc += d; FS.nudge(d);
+      const now = performance.now(); hist.push([now, acc]); while (hist.length > 2 && now - hist[0][0] > 100) hist.shift(); };
+    const up = ev => { if (ev.pointerId !== id) return; sDrag = null; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      if (ev.type === 'pointercancel' || !strip || strip.phase !== 'aberta') return;
+      if (!moved) { stripClick(ev.clientX, ev.clientY); return; }
+      const [ta, a] = hist[0], [tb, b] = hist[hist.length - 1];
+      if (!reduced() && tb > ta && performance.now() - tb < 80) { const v = (b - a) / ((tb - ta) / 1000); if (Math.abs(v) > 0.5) sFling = { v: clamp(v, -12, 12) }; } };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  function stripInfo() {
+    if (!FS || !strip) return { open: false, settled: false, centre: -1, phase: null };
+    syncRig(); const pr = v => { v.project(camera); return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; };
+    const g = proxy.geometry; if (!g.boundingBox) g.computeBoundingBox(); const hc = proxy.localToWorld(g.boundingBox.getCenter(new THREE.Vector3()));
+    const px = (FS.tall ? 0.66 : 0.25) * innerWidth, c = pr(FS.pointAt(FS.sC).applyMatrix4(camera.matrixWorld));
+    return { open: true, phase: strip.phase, theme: strip.p.key, n: FS.n, offset: FS.offset, lo: FS.lo(), hi: FS.hi(), centre: FS.centreIndex(), settled: strip.phase === 'aberta' && FS.settled && strip.glide == null && !sFling,
+      hat: strip.h, hatPx: pr(hc), mouthPx: pr(FS.mouth.pos.clone().applyMatrix4(camera.matrixWorld)), vidOn: FS.uni.uVidOn.value > 0.5, vidIdx: FS.uni.uVidIdx.value,
+      playing: [video, pvideo, svideo].filter(v => !v.paused).length, pxPerFrame: px, centrePx: c, capY: c.y + px / 1.5 / 2 + 14 };
   }
   // tests only: how much of the oculus is covered now — the screen's own film (its opacity) or the card (its share of the screen's size)
   function oculusCover() { const img = screenMat.map === posterTex && posterTex.image ? posterTex.image.src || '' : null;
@@ -1126,7 +1301,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     hatSpot.position.x = hatSpot.target.position.x = hatsX;
     valance.visible = !ph && !thMode;   // the phone frames the screen only: a valance there would float as a loose red band
   }
-  addEventListener('resize', () => { if (active) frame(); });
+  addEventListener('resize', () => { if (!active) return; frame(); if (strip && FS) { const i = FS.centreIndex(); FS.layout(); if (strip.phase === 'aberta') { strip.glide = null; FS.goTo(i); } } });   // round G: the strip laid out again, the same frame at the centre
 
   /* frame loop + the fps guard (below 24 fps for 2 s: the flat version) */
   let slowFor = 0, failed = false, fpsCb = null;
@@ -1164,6 +1339,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       { const o = edgeOK && anState === 'galeria' && dragId == null && !busy() && !reduced() && document.documentElement.classList.contains('stage-lock') ? ovalTurn(edgeX, edgeY, innerWidth, innerHeight) : null;   // round F2: the oval
         const m = o ? Math.hypot(o.yaw, o.pitch) : 0;
         if (!m) { edgeK = 0; edgeV = 0; } else { anHint = false; if (galZoom > 0) { edgeK = 0; edgeV = 0; unzoom(); } else { edgeK = Math.min(1, edgeK + dt / EDGE_IN); const e = edgeK * edgeK * (3 - 2 * edgeK); edgeV = m * e; anYaw += o.yaw * e * dt; anPitch = clampPitch(anPitch + o.pitch * e * dt); } } }
+      if (strip && FS) stripTick(dt, now);   // round G: the strip's film (a gesture, a glide, its inertia, settling) and the centre's loop
       dimFrame();   // round F (Task 8): the room dims around the big screen, with the camera
       if (verSway) verSway = Math.abs(verSway) < 0.01 || anState !== 'ver' ? 0 : damp(verSway, 0, 5, dt);   // round E: the sway goes back to the centre
       const P = anPose(); let pos = P.pos, look = P.look, fov = P.fov;
@@ -1214,13 +1390,16 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       } else { h.scale.setScalar(1); h.position.set(u.x + hatsX, 1.0 + u.lift - u.sink * 0.8, -0.22); }   /* at the very front of the stage */
       if (!(anMode && AN)) h.rotation.set(0.12 + (u.tilt || 0), Math.sin(now / 1000 * 0.5 + u.i) * 0.15, 0, 'XYZ');
       if (hatsReal) h.material.vertexColors = true;
-      u.glow = damp(u.glow || 0, glowOn ? 1 : 0, 8, dt); if (h.material.emissive) h.material.emissive.setScalar(glowOn ? 0.12 : 0); else if (h.material.uniforms) h.material.uniforms.uOn.value = u.glow; h.visible = u.sink < 0.98;
+      u.glow = damp(u.glow || 0, glowOn ? 1 : 0, 8, dt); if (h.material.emissive) h.material.emissive.setScalar(glowOn ? 0.12 : 0); else if (h.material.uniforms) h.material.uniforms.uOn.value = u.glow; h.visible = u.sink < 0.98 && !u.away;   // round G: the strip's hat is in the frame, not on the stage
     }
     dustMat.uniforms.uT.value = now / 1000;
     renderer.render(scene, camera);
     if (introOn && introPortal) {   // round F: the hat over the room — the depth cleared, the dark everywhere but in the mouth (introBg), the hat
       const ac = renderer.autoClear; renderer.autoClear = false; renderer.clearDepth(); introScene.background = null; introBg.visible = true;
       renderer.render(introScene, introCam); introBg.visible = false; renderer.autoClear = ac; }
+    if (strip && FS && FS.group.visible) { syncRig(); if (strip.fly != null) proxyPose(strip.fly); const ac = renderer.autoClear; renderer.autoClear = false;   // round G: the hat, then the strip, over the room —
+      renderer.clearDepth(); FS.group.visible = false; renderer.render(stripScene, camera); FS.group.visible = true; const pv = proxy.visible; proxy.visible = false;   // the film over the hat: it comes out of the mouth over the brim
+      renderer.clearDepth(); renderer.render(stripScene, camera); proxy.visible = pv; renderer.autoClear = ac; }
     if (anDark) renderer.clear();   // round E: the hat's dark — the room drawn (its shaders warm, the guard measures it) but not shown
     guard(dt, frameStats.raw || dt, now, still);
   });
@@ -1267,7 +1446,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
           // light (level 1); the guard may still take it to level 2. A narrow desk window does not (no touch).
           if (anLean < 1 && isPhone() && (matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0)) { anLean = 1; if (AN.lean) AN.lean(true); log({ name: 'anfi-leve', nivel: 1, motivo: 'telemovel' }); }
           anCam = rm ? 'galeria' : 'descida'; descMs = 0; descFrom = first && !carried ? 22 : SHORT_FROM; anCamK = 1; anFrom = null; anYaw = 0; anPitch = 0; galZoom = 0;
-          setAnfi(true); AN.freeze(rm); frame(); projects.forEach(posterOf); silk.visible = false; silkC.visible = false; setPortalFocus(-1); AN.setMix(1); AN.setStrandFlash(0);
+          setAnfi(true); AN.freeze(rm); frame(); if (!anMode || anLanded) projects.forEach(posterOf); silk.visible = false;   /* round G: the posters for the cards wait for the landing (afterLanding) */ silkC.visible = false; setPortalFocus(-1); AN.setMix(1); AN.setStrandFlash(0);
           // the first work already playing on the screen when we land; a work brought by the page comes out of a hat (the screen empty till then)
           if (carried) { cur = null; shown.op = 0; } else { show(p); index = list.indexOf(p); shown.pos.copy(SCREEN.c); shown.scale = 1; shown.op = 1; }
           if (first) {
@@ -1306,7 +1485,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       enqueue(() => outOfHat(list.indexOf(p), p));
       if (want) enqueue(() => descend());
     },
-    leave() { active = false; ++entryId; introOn = false; anDark = false; anLanded = false; video.pause(); pvideo.pause(); finishTweens(); },
+    leave() { active = false; ++entryId; introOn = false; anDark = false; anLanded = false; video.pause(); pvideo.pause(); finishTweens(); stripReset(); },
     // arrows, keys, swipe: the silk; a request made mid-trick waits its turn
     // round E: in «ver» the cloth silk out of a hat drawn by lot
     // the final review: the amphitheatre decides when the arrow's turn comes, not when it is pressed — the 360° turns, «ver» swaps with the
@@ -1376,7 +1555,12 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     seat() { enqueue(async () => { if (!anMode || anState !== 'galeria') return; anState = 'volta'; galleryOff(); await camTo('lugar', 1600, 'regresso'); galZoom = 0; anState = 'lugar'; }); },
     // round E: a portal, a work from the list or the filters in the 360° — the hat drawn by lot (chooseFrom360); the screen clicked, or
     // Enter with no portal in focus: straight to «ver»
-    choosePortal(k) { if (k < 0) return; enqueue(() => chooseFrom360(projects[k % projects.length])); },
+    choosePortal(k) { if (k < 0) return; enqueue(() => openStrip(projects[k % projects.length])); },   // round G: a theme's wall opens its film strip (Film: «Coming soon»)
+    backToTheme() { enqueue(() => openStrip(cur, true)); },   // round G: «Back to <theme>» — the strip again, at the frame chosen
+    stripStep(d) { stepStrip(d); }, stripChoose(i) { if (strip && FS) enqueue(() => closeStrip(i == null ? FS.centreIndex() : i)); }, stripClose() { enqueue(() => closeStrip(null)); },
+    stripGoTo(i) { if (strip && FS && strip.phase === 'aberta') { strip.glide = null; sFling = null; FS.goTo(clamp(i, 0, FS.n - 1)); } },   // tests
+    stripFrame(i) { if (!FS || !strip) return null; const s = FS.offset - i - 0.5; syncRig(); const v = FS.pointAt(Math.max(0, s)).applyMatrix4(camera.matrixWorld).project(camera); return { s, inHat: s < 0.3, x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; },
+    stripAt(x, y) { return stripHit(x, y); }, get anfiStrip() { return stripInfo(); }, get anfiSoon() { return stripSoon; },
     chooseProject(pi) { enqueue(() => chooseFrom360(projects[pi])); },
     toView() { enqueue(() => chooseFrom360(cur || list[0])); },
     screenAt(x, y) { const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera); return screen.visible && ray.intersectObject(screen, false).length > 0; },
@@ -1392,7 +1576,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     get anfiPitch() { return +anPitch.toFixed(3); }, portalAngles() { return AN ? portalAngles() : []; },   // round F (Task 6, tests): the gaze's tilt; each screen's yaw
     get anfi() { return { mode: anMode, loaded: !!AN, cam: anCam, state: anState, fov: +camera.fov.toFixed(1), yaw: +anYaw.toFixed(1), portal: anPortal, uT: AN ? +AN.U.uT.value.toFixed(3) : null, mix: AN ? AN.mix : null, loadMs: AN ? AN.loadMs : null, readyMs: AN ? AN.readyMs : null, triangles: AN ? AN.triangles : null, film: anFilm.slice(0, 3), leve: anLean }; },
     anfiCam(n) {   // mockup bar and tests: a place at once (the entry cut short)
-      ++entryId; introOn = false; anDark = false; anDarkSince = 0; anTextIn = true; flingF = null; finishTweens(); queue.length = 0; tl.render = null; running = false; hats.forEach(h => { h.userData.tilt = 0; h.userData.trick = 0; });   // a trick cut short: its hat at rest
+      ++entryId; introOn = false; anDark = false; anDarkSince = 0; anTextIn = true; flingF = null; finishTweens(); stripReset(); queue.length = 0; tl.render = null; running = false; hats.forEach(h => { h.userData.tilt = 0; h.userData.trick = 0; });   // a trick cut short: its hat at rest
       anCam = n || { chegada: 'lugar', lugar: 'galeria', galeria: 'ver', ver: 'chegada' }[anCam] || 'galeria'; anCamK = 1; anFrom = null; galZoom = 0;   // the final review: «ver» in the cycle; from the descent (or anything else) to the 360°
       if (anCam === 'galeria') anState = 'galeria'; else { if (anState === 'galeria' || anState === 'escolha') galleryOff(); anState = anCam === 'ver' ? 'ver' : 'lugar'; }
       if (anMode) frame(); return anCam; },
@@ -1597,8 +1781,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     anfiFrame(o) {
       if (o === 'none') { anNoScreen = true; return Promise.resolve(); }
       anNoScreen = false; if (!o) return Promise.resolve();
-      if (o.image) return new Promise(res => { ++loadId; video.pause(); video.removeAttribute('src'); video.load(); const im = new Image(); im.onload = () => { posterTex.dispose(); posterTex.image = im; posterTex.needsUpdate = true; screenMat.map = posterTex;   /* dispose: the GPU copy has a fixed size */ reflMat.uniforms.map.value = posterTex; screenMat.needsUpdate = true; res(); }; im.src = o.image; });   // the very still a render used
-      return new Promise(res => { video.pause(); video.src = asset(o.clip); video.load(); video.addEventListener('loadeddata', () => { video.currentTime = o.t; video.addEventListener('seeked', () => { screenMat.map = vtex; reflMat.uniforms.map.value = vtex; screenMat.needsUpdate = true; vtex.needsUpdate = true; res(); }, { once: true }); }, { once: true }); });
+      if (o.image) return new Promise(res => { ++loadId; video.pause(); stopFilm(video); video.removeAttribute('src'); video.load(); const im = new Image(); im.onload = () => { posterTex.dispose(); posterTex.image = im; posterTex.needsUpdate = true; screenMat.map = posterTex;   /* dispose: the GPU copy has a fixed size */ reflMat.uniforms.map.value = posterTex; screenMat.needsUpdate = true; res(); }; im.src = o.image; });   // the very still a render used
+      return new Promise(res => { video.pause(); stopFilm(video); video.src = asset(o.clip); video.load(); video.addEventListener('loadeddata', () => { video.currentTime = o.t; video.addEventListener('seeked', () => { screenMat.map = vtex; reflMat.uniforms.map.value = vtex; screenMat.needsUpdate = true; vtex.needsUpdate = true; res(); }, { once: true }); }, { once: true }); });
     },
     anfiMeasure() { const m = measureAnfi(); delete m._cls; delete m._names; delete m._lum; delete m._px; return m; },
     // tests only (round E2): each id class's share of a box of the frame, [x0, y0, x1, y1] from the top left in 0–1 (edges left out)
@@ -1702,7 +1886,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     // tests only: hold a framing and a light (camT 0 «à porta» → 1 «no lugar»; light 0 «sala acesa» → 1 «espetáculo»; open 0 → 1)
     hold(o = {}) { if (o.camT != null) camT = o.camT; if (o.light != null) setLight(o.light); if (o.open != null) { curtainK = 1 - o.open; setCurtains(curtainK); } if (o.caseK != null) caseK = o.caseK; if (o.poster) { video.pause(); screenMat.map = posterTex; reflMat.uniforms.map.value = posterTex; screenMat.needsUpdate = true; } },
     seatTops() { return rows.map(r => [r[0], r[1]]); },
-    stats() { return { prep: prepStats, silkSwapMs: SILK_SWAP_MS, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length, filmReads, filme: { lido: !!anFilm.lin, brilho: +filmScr.toFixed(5) }, pr: renderer.getPixelRatio(),
+    stats() { return { prep: prepStats, silkSwapMs: SILK_SWAP_MS, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length, filmReads, filme: { lido: !!anFilm.lin, brilho: +filmScr.toFixed(5), aTocar: screenMat.map === vtex }, posterSrc: screenMat.map === posterTex && posterTex.image ? posterTex.image.src || null : null, pr: renderer.getPixelRatio(),
       silkCount: (silk.visible ? 1 : 0) + (silkC.visible ? 1 : 0), silkMs: +silkMsAvg.toFixed(3) }; },   // round E: silks in this frame; the cloth's simulation per frame (ms, averaged)
     video
   };

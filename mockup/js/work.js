@@ -1,7 +1,7 @@
 /* mockup v6 — the Work page: the stage with all four works, filters, a list, arrows, ← → keys and swipe;
    the case study below (placeholders only). The first entry in a visit opens with «da cartola», later ones open the curtains (400 ms). */
 import { $, $$, esc, onFrame, Timeline, EASE, textRects } from './util.js';
-import { PROJECTS, FILTERS, asset } from './data.js';
+import { WORK as PROJECTS, WORK_FILTERS as FILTERS, asset } from './data.js';   // round G: the flat Work page shows the four themes too
 import { createStage } from './stage.js';
 
 export function createWork(root, { hat, canvas, reduced, go }) {

@@ -2,7 +2,8 @@
    passage into the logo film, the lightbox and the mockup bar.
    v6.2: one wait — the door opens as soon as the film can play; the 3D hat finishes loading behind it. */
 import { $, $$, onFrame, frameStats, log, esc, isShown, isPhone, clamp, lerp, EASE, coverBox } from './util.js';
-import { asset, PROJECTS, ACT_NAMES, CLIENTS, FILM } from './data.js';
+import { asset, PROJECTS, WORK, ACT_NAMES, CLIENTS, FILM } from './data.js';
+import { playFilm, stopFilm } from './film.js';
 import { storageOK, readIntro, writeIntro, clearIntro } from './store.js';
 import { createHat } from './hat.js';
 import { createStage } from './stage.js';
@@ -162,15 +163,19 @@ function enterFilm() {
 /* ── lightbox ── */
 const lb = $('#lightbox'), lbv = $('#lbVideo');
 let lastFocus = null;
+const lbMsg = $('#lightbox .lb-msg'), lbFail = () => { if (!lb.hidden) lbMsg.hidden = false; };
+lbv.addEventListener('filmerror', lbFail); lbv.addEventListener('error', () => { if (lbv.getAttribute('src')) lbFail(); });   // final review: hls.js's fatal error, or the browser's own player's
 function openLightbox(p) {
-  lastFocus = document.activeElement;
-  lbv.src = asset(p.clip); lbv.poster = asset(p.poster); $('#lbTitle').textContent = p.title + ' — ' + p.cat;
-  lb.hidden = false; const pr = lbv.play(); if (pr && pr.catch) pr.catch(() => {});
+  if (!p || p.soon || !(p.film || p.clip)) return;   // final review: nothing to play (Film: «Coming soon»)
+  lastFocus = document.activeElement; lbMsg.hidden = true;
+  // round G: a portfolio film in HLS, every rung (the player has the whole window), with sound; a plain clip otherwise
+  lbv.muted = false; lbv.poster = asset(p.poster); $('#lbTitle').textContent = p.video ? `${p.video.client} — ${p.video.title}` : p.title + ' — ' + p.cat;
+  lb.hidden = false; playFilm(lbv, asset(p.film || p.clip)).then(() => { if (!lb.hidden) { const pr = lbv.play(); if (pr && pr.catch) pr.catch(() => {}); } });
   $('#lbClose').focus();
 }
 function closeLightbox(silent) {
   if (lb.hidden) return;
-  lb.hidden = true; lbv.pause(); lbv.removeAttribute('src'); lbv.load();
+  lb.hidden = true; lbv.pause(); stopFilm(lbv); lbv.removeAttribute('src'); lbv.load();
   if (!silent && lastFocus) lastFocus.focus();
 }
 document.addEventListener('watch', e => openLightbox(e.detail));
@@ -198,7 +203,7 @@ rmB.addEventListener('click', () => { forceReduced = !reduced(); rmB.setAttribut
 let no3D = false, stage = 'anfi';
 const STAGE_LABEL = { anfi: 'Stage: Amphitheatre', theatre: 'Stage: Theatre', simple: 'Stage: Simple' };
 const no3dB = $('.mb-no3d', bar), yB = $('.mb-yellow', bar), thB = $('.mb-theatre', bar), acB = $('.mb-acam', bar), lgB = $('.mb-light', bar);
-const reshow = () => { if (view === 'work') show('work', { project: Math.max(0, (work.s3 && work.s3.current) ? PROJECTS.indexOf(work.s3.current) : 0) }); };
+const reshow = () => { if (view === 'work') show('work', { project: Math.max(0, (work.s3 && work.s3.current) ? WORK.indexOf(work.s3.current) : 0) }); };
 thB.addEventListener('click', () => { stage = { anfi: 'theatre', theatre: 'simple', simple: 'anfi' }[stage]; thB.textContent = STAGE_LABEL[stage]; thB.setAttribute('aria-pressed', String(stage !== 'simple')); acB.hidden = lgB.hidden = stage !== 'anfi'; reshow(); });
 // the amphitheatre's fixed cameras (C1) and its two lights, «aberto» ↔ «sessão» (a 1 200 ms fade)
 acB.addEventListener('click', () => { const s = work.s3; if (!s || !s.anfiCam) return; const n = s.anfiCam(); acB.textContent = 'Camera: ' + ({ chegada: 'Chegada', lugar: 'Lugar', galeria: 'Galeria', ver: 'Ver' }[n] || n); });
@@ -208,7 +213,7 @@ lgB.addEventListener('click', () => {
   const from = s.anfiMix() ?? (sessao ? 0 : 1), to = sessao ? 1 : 0, t0 = performance.now();
   const step = () => { const k = Math.min(1, (performance.now() - t0) / 1200); s.anfiMix(from + (to - from) * k * k * (3 - 2 * k)); if (k < 1) requestAnimationFrame(step); }; step();
 });
-no3dB.addEventListener('click', () => { no3D = !no3D; no3dB.setAttribute('aria-pressed', String(no3D)); if (view === 'work') show('work', { project: Math.max(0, (work.s3 && work.s3.current) ? PROJECTS.indexOf(work.s3.current) : 0) }); });
+no3dB.addEventListener('click', () => { no3D = !no3D; no3dB.setAttribute('aria-pressed', String(no3D)); if (view === 'work') show('work', { project: Math.max(0, (work.s3 && work.s3.current) ? WORK.indexOf(work.s3.current) : 0) }); });
 yB.addEventListener('click', () => { const on = document.documentElement.classList.toggle('yellow-end'); yB.setAttribute('aria-pressed', String(on)); if (on && hat) hat.setLook(0); });
 const fpsB = $('.mb-fps', bar), fpsOut = $('.mb-fpsv', bar);
 let fpsOn = false;

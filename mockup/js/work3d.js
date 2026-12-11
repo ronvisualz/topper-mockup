@@ -2,7 +2,7 @@
    at the bottom left; filters and the counter at the top; arrows by the screen; an invisible button over each hat (keyboard and touch).
    Falls back to the flat page (the 2D stage) without WebGL, below 24 fps for 2 s, or with «No 3D» in the mockup bar. */
 import { $, $$, esc, onFrame, isPhone } from './util.js';
-import { PROJECTS, FILTERS, PLACEHOLDER_LINE, asset } from './data.js';
+import { WORK as PROJECTS, WORK_FILTERS as FILTERS, PLACEHOLDER_LINE, asset } from './data.js';   // round G: the Work page's items are the four themes
 import { createStage3D, softwareGL } from './stage3d.js';
 import { createWork } from './work.js';
 
@@ -16,7 +16,8 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   const prevB = $('.k3-prev', root), nextB = $('.k3-next', root), back = $('.k3-back', root);
   const galB = $('.k3-gal', root), seatB = $('.k3-seat', root), portalsEl = $('.k3-portals', root);
   // round E: the landing's hint (how to look, how to come closer), gone at the first move; the waiting sign in the hat's dark after 1 s
-  k3.insertAdjacentHTML('beforeend', '<p class="k3-hint" hidden></p><p class="k3-wait" role="status" hidden>Loading<span>.</span><span>.</span><span>.</span></p><div class="k3-veil" aria-hidden="true"></div>');
+  k3.insertAdjacentHTML('beforeend', '<p class="k3-cap" hidden><span class="k3-cap-c"></span><span class="k3-cap-t"></span></p><p class="k3-soon" role="status" hidden>Film — Coming soon</p><p class="k3-hint" hidden></p><p class="k3-wait" role="status" hidden>Loading<span>.</span><span>.</span><span>.</span></p><div class="k3-veil" aria-hidden="true"></div>');
+  const capEl = $('.k3-cap', root), capC = $('.k3-cap-c', root), capT = $('.k3-cap-t', root), soonEl = $('.k3-soon', root), bthemeB = $('.k3-btheme', root);   // round G: the strip's caption, Film's note, «Back to <theme>»
   const hintEl = $('.k3-hint', root), waitEl = $('.k3-wait', root), veilEl = $('.k3-veil', root), hdrEl = $('.s-hdr', root);
   let veilOn = false, veilOp = 0, veilOpW = -1, veilH = -1;   // E3 (point 1): the veil at the top, see onFrame
   // its gradient is an image, drawn once here at the veil's own size (16 × 200 px; a 1 px-wide one was drawn as a flat band, no fade): a CSS
@@ -30,11 +31,13 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   let s3 = null, mode = 'none', active = false, filter = 'all', seen = false, slowNote = '';
 
   function onShown(p, i, n) {
-    lbl.textContent = p.cat; title.textContent = p.title; line.textContent = PLACEHOLDER_LINE;
+    // round G: the theme and the client over the chosen video's title
+    lbl.textContent = p.theme ? `${p.theme.title} · ${p.cat}` : p.cat; title.textContent = p.name || p.title; line.textContent = PLACEHOLDER_LINE;
     count.textContent = `${i + 1} / ${n}`;
+    $$('.k3 .st-watch, .k3 .st-case', root).forEach(b => { b.hidden = !!p.soon; });   // final review: Film has nothing to watch yet
     text.classList.remove('in'); void text.offsetWidth; text.classList.add('in');
     prevB.disabled = i <= 0; nextB.disabled = i >= n - 1;
-    $('.c-name', root).textContent = p.title; $('.c-cat', root).textContent = p.cat;
+    $('.c-name', root).textContent = p.name || p.title; $('.c-cat', root).textContent = p.cat;
     $$('.c-ba img', root).forEach(im => { if (im.getAttribute('src') !== asset(p.poster)) im.src = asset(p.poster); });
     $$('.k3-hat', root).forEach(b => b.setAttribute('aria-current', String(PROJECTS[+b.dataset.i] === p)));
   }
@@ -67,7 +70,8 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
 
   // the gallery (C2): «View the gallery», «Back to my seat», a portal chosen by its name, by a click on it, or with Enter
   galB.addEventListener('click', () => s3 && s3.gallery());
-  seatB.addEventListener('click', () => s3 && s3.lookAround());   // round E: «Look around» — from «ver» back to the 360°
+  seatB.addEventListener('click', () => s3 && s3.lookAround());
+  bthemeB.addEventListener('click', () => s3 && s3.backToTheme());   // round G: the theme's strip again, at the frame chosen   // round E: «Look around» — from «ver» back to the 360°
   portalsEl.addEventListener('focusin', e => { const b = e.target.closest('.k3-portal'); if (b && s3 && anState() === 'galeria') s3.turnToPortal(+b.dataset.k); });
   // final review: a mouse's click (detail ≥ 1) right after a drag in the 360° never chooses, wherever the browser sends it; the keyboard's does
   const afterDrag = e => e.detail && s3 && s3.dragged && s3.anfi.state === 'galeria';
@@ -85,7 +89,9 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   $('.k3 .k-filters', root).addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !s3 || b.dataset.f === filter) return;
     filter = b.dataset.f; $$('.k3 .k-filters button', root).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-    s3.filter(PROJECTS.filter(p => filter === 'all' || p.tab === filter));
+    // round G: a theme's chip takes the camera to that theme's wall (from «ver», by the 360° first); «All» leaves the camera where it is
+    const k = PROJECTS.findIndex(p => p.key === filter); if (k < 0) return; const st = anState();
+    if (st === 'galeria') s3.turnToPortal(k); else if (st === 'ver') { s3.lookAround(); setTimeout(() => { if (anState() === 'galeria') s3.turnToPortal(k); }, 1100); }
   });
   $('.k3 .st-watch', root).addEventListener('click', () => { if (s3 && s3.current) document.dispatchEvent(new CustomEvent('watch', { detail: s3.current })); });
   $('.k3 .st-case', root).addEventListener('click', e => { e.preventDefault(); if (!s3) return; s3.caseStudy(true).then(() => { document.documentElement.classList.remove('stage-lock'); back.hidden = false; back.focus({ preventScroll: true }); }); });
@@ -97,6 +103,9 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   document.documentElement.addEventListener('mouseleave', () => edge(null)); addEventListener('blur', () => edge(null));
   addEventListener('keydown', e => {
     if (!active || mode !== '3d' || document.getElementById('lightbox').hidden === false || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (anState() === 'fita') { const k = e.key;   // round G: the strip — ← → (↑ ↓) a frame, Enter the centre's, Esc out
+      if (k === 'ArrowRight' || k === 'ArrowDown') { e.preventDefault(); s3.stripStep(1); } else if (k === 'ArrowLeft' || k === 'ArrowUp') { e.preventDefault(); s3.stripStep(-1); }
+      else if (k === 'Enter') { e.preventDefault(); s3.stripChoose(); } else if (k === 'Escape') { e.preventDefault(); s3.stripClose(); } return; }
     if (e.key === 'ArrowRight') { e.preventDefault(); s3.step(1); }
     if (e.key === 'ArrowLeft') { e.preventDefault(); s3.step(-1); }
     const st = anState();
@@ -113,9 +122,14 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
     if (!active || mode !== '3d' || !s3) return;
     hat.pose({ x: 0.5, y: 0.5, h: 0.1, visible: false });       // the page's own hat stays out of the 3D stage
     const st = anState(), gal = st === 'galeria' || st === 'ida' || st === 'escolha' || st === 'volta';
-    k3.classList.toggle('anfi', !!st); k3.classList.toggle('gallery', gal); k3.classList.toggle('opening', st === 'entrada');   /* round E: no text or controls over the hat, the dive and the descent */ c3.style.touchAction = gal ? 'none' : 'pan-y';
+    k3.classList.toggle('anfi', !!st); k3.classList.toggle('gallery', gal); k3.classList.toggle('opening', st === 'entrada'); k3.classList.toggle('fita', st === 'fita');   /* round E: no text or controls over the hat, the dive and the descent */ c3.style.touchAction = gal || st === 'fita' ? 'none' : 'pan-y';
     // round E: no «View the gallery» (the page opens in the 360°); «Look around» in «ver», not over the case study
     // E3 (the creative chat's point 2b): on a phone no portal names until the first move — the film, its category and title, the hint
+    { const ct = s3.current && s3.current.theme, okB = st === 'ver' && back.hidden && !!ct && ct.videos.length > 0; bthemeB.hidden = !okB;   // round G: «Back to <theme>» in «ver»
+      if (okB && bthemeB.dataset.k !== ct.key) { bthemeB.dataset.k = ct.key; bthemeB.textContent = `Back to ${ct.title}`; }
+      const S = st === 'fita' ? s3.anfiStrip : null, it = S && S.open ? PROJECTS.find(p => p.key === S.theme) : null, v = it && S.phase === 'aberta' ? it.theme.videos[S.centre] : null;   // the centre frame's client and title, under it
+      capEl.hidden = !v; if (v) { if (capEl.dataset.v !== v.id) { capEl.dataset.v = v.id; capC.textContent = v.client; capT.textContent = v.title; } capEl.style.top = Math.round(Math.min(innerHeight - 90, S.capY)) + 'px'; }
+      soonEl.hidden = !(s3.anfiSoon && performance.now() - s3.anfiSoon < 2600); }
     galB.hidden = true; seatB.hidden = st !== 'ver' || !back.hidden; portalsEl.hidden = st !== 'galeria' || (isPhone() && s3.anfiHint);
     // each portal's name: under its portal while it is in view; otherwise held at the edge on its side (← LING), so every portal can be
     // reached by Tab, by touch or by a click at any moment — focusing one turns the camera to it
@@ -145,9 +159,10 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
     // .in360), and while the screen is behind the header a veil of the stage's colour at the top, never past the visible film's top quarter;
     // on and off with hysteresis (on with the screen behind ≥ 6 % of the header's band, off under 2 %), its opacity stepped ≤ 0.08 a frame
     // (~200 ms; at once in reduced motion); its height is a scale of a fixed gradient (no repaint)
-    const in360 = st === 'galeria'; k3.classList.toggle('in360', in360);
+    const in360 = st === 'galeria' || st === 'fita'; k3.classList.toggle('in360', in360);   // round G: over the strip too
     let vh = -1, hb = 0;
-    if (in360) { hb = hdrEl.getBoundingClientRect().bottom; const f = s3.screenBehind(0, hb);
+    if (st === 'fita') { hb = hdrEl.getBoundingClientRect().bottom; veilOn = true; vh = hb + 24; }   // round G: the strip runs under the menu — the veil always
+    else if (in360) { hb = hdrEl.getBoundingClientRect().bottom; const f = s3.screenBehind(0, hb);
       veilOn = veilOn ? f >= 0.02 : f >= 0.06;
       const sp = s3.screenSpan(); if (sp) vh = Math.max(0, Math.min(hb + 24, sp.top + (sp.bottom - sp.top) * 0.25)); } else veilOn = false;   // no span (a point behind the camera): the height holds
     const stp = reduced() ? 1 : Math.min(0.08, dt * 5); veilOp += Math.max(-stp, Math.min(stp, (veilOn ? 1 : 0) - veilOp));
@@ -167,7 +182,7 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
       // round E: in the 360° too (a hat clicked: the next work comes out of it) — only a hat in front of the camera and inside the window
       const front = h.position.clone().sub(s3.camera.position).dot(s3.camera.getWorldDirection(h.position.clone())) > 0, inView = front && q.x > 0 && q.x < innerWidth && q.y > 0 && q.y < innerHeight;
       if (st && b.dataset.lbl !== 'e') { b.dataset.lbl = 'e'; b.setAttribute('aria-label', 'Take the next work out of this hat'); }   // round E: a hat is no work's in the amphitheatre
-      b.hidden = !h.visible || (gal && st !== 'galeria') || st === 'entrada' || (!!st && !inView); b.style.cssText = `left:${q.x - sz / 2}px;top:${q.y - sz / 2}px;width:${sz}px;height:${sz}px`;
+      b.hidden = !h.visible || (gal && st !== 'galeria') || st === 'entrada' || st === 'fita' || (!!st && !inView); b.style.cssText = `left:${q.x - sz / 2}px;top:${q.y - sz / 2}px;width:${sz}px;height:${sz}px`;
     }
     // round E: the hint after landing (until the first move), the waiting sign after 1 s of the hat's dark
     const ht = isPhone() ? 'Swipe to look around · tap the screen to get closer' : 'Drag to look around · click the screen to get closer';

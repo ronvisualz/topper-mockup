@@ -74,7 +74,7 @@ export function createStage(bgRoot, fgRoot, { projects, mode, hat, reduced, onCa
     shownP = p || null; shown = p ? list.indexOf(p) : -1;
     if (!p) { poster.removeAttribute('src'); video.removeAttribute('src'); return; }
     items[0].textContent = p.cat; items[1].textContent = p.title; items[2].textContent = PLACEHOLDER_LINE;
-    q('.st-case').href = '#work'; q('.st-case').dataset.project = String(projects.indexOf(p));
+    q('.st-case').href = '#work'; q('.st-case').dataset.project = String(projects.indexOf(p)); q('.st-watch').hidden = q('.st-case').hidden = !!p.soon;   // final review: Film has nothing to watch yet
     count.textContent = `${Math.max(1, list.indexOf(p) + 1)} / ${list.length}`;
     poster.src = asset(p.poster);
     scr.classList.remove('playing');
