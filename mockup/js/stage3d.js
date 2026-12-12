@@ -1053,7 +1053,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   const _mp = new THREE.Vector3(), _md = new THREE.Vector3();
   function placeMagic() { if (!FS) return; syncRig(); _mp.copy(FS.mouth.pos).applyMatrix4(camera.matrixWorld); _md.copy(FS.mouth.dir).transformDirection(camera.matrixWorld); magic.place(_mp, _md, FS.W * 0.55); }
   { const l = new THREE.DirectionalLight(0xfff1e2, 2.4); l.position.set(-1.2, 2.2, 1.0); l.target.position.set(0, 0, -3); stripRig.add(l, l.target); }
-  const proxyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, transparent: true });
+  /* round I2: the strip's hat with the stage hats' clean brim (trimFirst, round H) — without it, specks of its colour in the black edge */
+  const proxyMat = trimFirst(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, transparent: true }));
   const proxy = new THREE.Mesh(hats[0].geometry, proxyMat); proxy.visible = false; proxy.renderOrder = 4; stripRig.add(proxy);
   let FS = null, strip = null, stripDim = 0, stripSoon = 0, sFling = null, sDrag = null, sWant = -1, sAt = 0;
   const stripLast = new Map(), atlases = new Map(), onIdle = f => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 1500 }) : setTimeout(f, 200));
@@ -1895,27 +1896,35 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     /* round H (Task 1), tests only: the stage hats alone, drawn twice — as on screen (their own material) and by part (the brim's edge
        white, the band grey, the felt blue: where each part is). The specks: pixels inside the brim's edge (and inside by one pixel all round)
        that show on screen with the felt's light — over half the felt's median luminance */
-    hatTrimProbe(crop = null) {
-      const g0 = hats[0].geometry; if (!g0.boundingBox) g0.computeBoundingBox(); const rB = Math.max(g0.boundingBox.max.x, g0.boundingBox.max.z) * 0.62;   // the brim's edge: past 62 % of the hat's radius (the band is at ~30 %)
+    hatTrimProbe(crop = null, which = 'palco') {
+      /* round I2: which = 'fita' — the hat the strip comes out of (the proxy, drawn in the strip's own scene), measured the same way */
+      const fita = which === 'fita'; if (fita && (!strip || !proxy.visible)) return null; if (fita) syncRig(); const HS = fita ? [proxy] : hats, SC = fita ? stripScene : scene;
+      const g0 = HS[0].geometry; if (!g0.boundingBox) g0.computeBoundingBox(); const rB = Math.max(g0.boundingBox.max.x, g0.boundingBox.max.z) * 0.62;   // the brim's edge: past 62 % of the hat's radius (the band is at ~30 %)
       // the stage hats' own vertex step (trimFirst: the same depth for the trim as on screen) and the faces they draw (their material's side), with its colours by part
-      const idMat = trimFirst(new THREE.ShaderMaterial({ uniforms: { uRb: { value: rB } }, vertexColors: true, side: hats[0].material.side, toneMapped: false, vertexShader: 'varying vec3 vC; varying float vR; void main(){ vC = color; vR = length(position.xz); vec3 transformed = position;\n#include <project_vertex>\n}',
+      const idMat = trimFirst(new THREE.ShaderMaterial({ uniforms: { uRb: { value: rB } }, vertexColors: true, side: HS[0].material.side, toneMapped: false, vertexShader: 'varying vec3 vC; varying float vR; void main(){ vC = color; vR = length(position.xz); vec3 transformed = position;\n#include <project_vertex>\n}',
         fragmentShader: 'uniform float uRb; uniform float uBindR; varying vec3 vC; varying float vR; void main(){ float mx = max(vC.r, max(vC.g, vC.b)); float lining = step(0.5, vC.r) * step(vC.g, 0.35) * step(vC.b, 0.35); if (vR > uBindR && lining < 0.5) mx = 0.0;   /* the felt past the binding drawn as trim, as on screen */\n gl_FragColor = mx < 0.1 ? (vR > uRb ? vec4(1.0) : vec4(0.5, 0.5, 0.5, 1.0)) : lining > 0.5 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 1.0, 1.0); }' }));
-      const off = [], mats = hats.map(h => h.material); scene.traverse(o => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && !hats.includes(o) && o.visible) { off.push(o); o.visible = false; } });
-      const bg = scene.background; scene.background = null; const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
-      renderer.setClearColor(0x000000, 1); renderer.render(scene, camera); const real = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, real);
-      hats.forEach(h => { h.material = idMat; }); renderer.render(scene, camera); const px = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      renderer.setClearColor(cc, ca); scene.background = bg; hats.forEach((h, i) => { h.material = mats[i]; }); off.forEach(o => { o.visible = true; }); idMat.dispose();
+      const off = [], mats = HS.map(h => h.material); SC.traverse(o => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && !HS.includes(o) && o.visible) { off.push(o); o.visible = false; } });
+      const bg = SC.background; SC.background = null; const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+      renderer.setClearColor(0x000000, 1); renderer.render(SC, camera); const real = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, real);
+      HS.forEach(h => { h.material = idMat; }); renderer.render(SC, camera); const px = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      renderer.setClearColor(cc, ca); SC.background = bg; HS.forEach((h, i) => { h.material = mats[i]; }); off.forEach(o => { o.visible = true; }); idMat.dispose();
       const kind = i => { const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2]; return r > 200 && g > 200 && b > 200 ? 2 : r > 100 && g > 100 && b > 100 ? 3 : b > 200 && r < 60 ? 1 : 0; };   // 2 the brim's edge, 3 the band, 1 the felt
       const lum = i => (0.2126 * real[i * 4] + 0.7152 * real[i * 4 + 1] + 0.0722 * real[i * 4 + 2]) / 255, fl = [];
       let specks = 0, trim = 0, felt = 0;
       for (let i = 0; i < W * H; i++) if (kind(i) === 1) fl.push(lum(i)); fl.sort((a, b) => a - b); felt = fl.length; const fMed = fl.length ? fl[fl.length >> 1] : 1;
+      /* round I2: a speck is a pixel of the brim's edge lit nearer the felt than the edge itself — over half way from the edge's own (median)
+         light to the felt's. Half the felt's light alone (round H) took a dark hat's (the blue's) plain black edge, lit, for specks */
+      const oL = []; for (let i = 0; i < W * H; i++) if (kind(i) === 2) oL.push(lum(i)); oL.sort((a, b) => a - b); const oMed = oL.length ? oL[oL.length >> 1] : 0, cut = (oMed + fMed) / 2;
       for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (kind(i) !== 2) continue; trim++;
-        if (kind(i - 1) === 2 && kind(i + 1) === 2 && kind(i - W) === 2 && kind(i + W) === 2 && lum(i) > 0.5 * fMed) specks++; }
-      let imagem = null;   // crop [x, y, w, h] in CSS px: that part of the id picture, as a PNG (to look at)
+        if (kind(i - 1) === 2 && kind(i + 1) === 2 && kind(i - W) === 2 && kind(i + W) === 2 && lum(i) > cut) specks++; }
+      let imagem = null, imagemReal = null;   // crop [x, y, w, h] in CSS px: that part of the id picture (and, round I2, of the picture as on screen), as PNGs (to look at)
       if (crop) { const kx = W / innerWidth, [cx, cy, cw, ch] = crop.map(v => Math.round(v * kx)), c = document.createElement('canvas'); c.width = cw; c.height = ch; const g = c.getContext('2d'), d = g.createImageData(cw, ch);
         for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { const s = ((H - 1 - (cy + y)) * W + cx + x) * 4, t = (y * cw + x) * 4; d.data[t] = px[s]; d.data[t + 1] = px[s + 1]; d.data[t + 2] = px[s + 2]; d.data[t + 3] = 255; }
-        g.putImageData(d, 0, 0); imagem = c.toDataURL('image/png'); }
-      return { pixCorNaOrla: specks, orla: trim, feltro: felt, real: hatsReal, raioOrla: Math.round(uBindR.value * 1e4) / 1e4, raioAba: Math.round(rB / 0.62 * 1e4) / 1e4, imagem };
+        g.putImageData(d, 0, 0); imagem = c.toDataURL('image/png');
+        for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { const s = ((H - 1 - (cy + y)) * W + cx + x) * 4, t = (y * cw + x) * 4; d.data[t] = real[s]; d.data[t + 1] = real[s + 1]; d.data[t + 2] = real[s + 2]; d.data[t + 3] = 255; }
+        g.putImageData(d, 0, 0); imagemReal = c.toDataURL('image/png'); }
+      const q = (a, k) => a.length ? Math.round(a[Math.min(a.length - 1, Math.floor(a.length * k))] * 1000) / 1000 : null;
+      return { pixCorNaOrla: specks, orla: trim, feltro: felt, luzFeltro: Math.round(fMed * 1000) / 1000, luzOrla: { mediana: q(oL, 0.5), p95: q(oL, 0.95), max: q(oL, 0.999) }, imagemReal, real: hatsReal, raioOrla: Math.round(uBindR.value * 1e4) / 1e4, raioAba: Math.round(rB / 0.62 * 1e4) / 1e4, imagem };
     },
     anfiMeasure() { const m = measureAnfi(); delete m._cls; delete m._names; delete m._lum; delete m._px; return m; },
     // tests only (round E2): each id class's share of a box of the frame, [x0, y0, x1, y1] from the top left in 0–1 (edges left out)
