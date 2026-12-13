@@ -93,11 +93,7 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   });
   document.addEventListener('watchclosed', e => { if (s3 && active && mode === '3d') s3.player.resumeAt(e.detail.t, e.detail); });
   back.addEventListener('click', () => { scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }); back.hidden = true; document.documentElement.classList.add('stage-lock'); s3 && s3.caseStudy(false); });
-  // round F (Task 7): the cursor's place for the edge turn — a mouse or touchpad only (a finger or a pen sends none), and none out of the window
-  const edge = (x, y, t, buttons = 0) => { if (s3 && s3.edgeAt) s3.edgeAt(x, y, t, buttons); };   // round F2: the oval needs the height too
-  addEventListener('pointermove', e => edge(e.pointerType === 'mouse' ? e.clientX : null, e.clientY, e.target, e.buttons), { passive: true });   // final review: a button held is a drag, not the edge
-  addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') edge(null); }, { passive: true });
-  document.documentElement.addEventListener('mouseleave', () => edge(null)); addEventListener('blur', () => edge(null));
+  // round J2: the cursor no longer turns the room at the edges (rounds F and F2 sent its place to the stage here)
   // round H: any gesture in Work arms the big screen's sound (player.unlock runs inside it, as Safari asks)
   const arm = () => { if (active && mode === '3d' && s3) s3.player.unlock(); };
   root.addEventListener('pointerdown', arm, true); root.addEventListener('click', arm, true); addEventListener('keydown', arm, true);

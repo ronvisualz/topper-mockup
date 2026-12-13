@@ -13,10 +13,10 @@ const MOUTH_IN = 0.15, SAMPLES = 701;
 // per layout: lengths in u (the half width one sees at the band's depth), depths in metres, angles in degrees
 //   zc: the band one reads' depth · share: a frame's length over the width one sees there · flat: the band one reads, in frame lengths
 //   r: the round ends' radius · climb: the film's rise along the axis per unit of plan · roll: the whole coil turned about the view axis
-//   lead: the run from the mouth (its length, its heading off the bottom band, the radius it straightens on) · out: the top band's length
+//   lead: the run from the mouth (its length, its heading off the bottom band — < 0 toward the camera, J2 — the radius it straightens on) · out: the top band's length
 //   at: the band's centre on screen (x, y from −1 to 1)
-export const WIDE = { zc: 2.3, share: 0.20, flat: 3.1, r: 0.55, climb: 0.25, roll: 11, tilt: 8, lead: { len: 0.12, head: 45, R: 0.35 }, bottom: 0.95, out: 2.6, at: [0, 0.04] };
-export const TALL = { zc: 2.2, share: 0.556, flat: 1.3, r: 0.95, climb: 0.40, roll: 5, tilt: 6, lead: { len: 0.3, head: 75, R: 0.5 }, bottom: 0.4, out: 4.0, at: [0, -0.06] };
+export const WIDE = { zc: 2.3, share: 0.20, flat: 3.1, r: 0.55, climb: 0.25, roll: 11, tilt: 8, lead: { len: 0.3, head: -35, R: 0.35 }, bottom: 0.95, out: 2.6, at: [0, 0.04] };
+export const TALL = { zc: 2.2, share: 0.556, flat: 1.3, r: 0.95, climb: 0.40, roll: 5, tilt: 6, lead: { len: 0.6, head: -50, R: 0.5 }, bottom: 0.4, out: 4.0, at: [0, -0.06] };
 
 export function buildPath(THREE, { aspect, fov, tall }) {
   const cfg = tall ? TALL : WIDE, f = Math.tan(THREE.MathUtils.degToRad(fov / 2)), u = f * aspect * cfg.zc;
@@ -27,8 +27,10 @@ export function buildPath(THREE, { aspect, fov, tall }) {
   const sq = Math.min(1, ur / u), k = cfg.climb * sq;
   // the plan: a turtle in (X right, Z away from the camera), heading 0 = +X
   const segs = [], add = (len, curv) => segs.push({ len, curv });
-  const h0 = Math.PI - D(cfg.lead.head);             // heading at the mouth: to the left and away
-  add(cfg.lead.len * ur, 0); add(D(cfg.lead.head) * cfg.lead.R * ur, 1 / (cfg.lead.R * ur));   // straighten to −X
+  // heading at the mouth: to the left and away (head > 0), or (round J2) to the left and toward the camera (head < 0) — the hat's mouth,
+  // turned along it, then faces the viewer and the film comes out of the mouth, not the hat's side
+  const head = D(cfg.lead.head), h0 = Math.PI - head;
+  add(cfg.lead.len * ur, 0); add(Math.abs(head) * cfg.lead.R * ur, Math.sign(head) / (cfg.lead.R * ur));   // straighten to −X
   add(cfg.bottom * u, 0);                            // the bottom band, behind
   add(Math.PI * r, 1 / r);                           // the left end, coming forward
   const lStart = segs.reduce((a, s) => a + s.len, 0) - Math.PI * r, fStart = lStart + Math.PI * r; add(cfg.flat * L, 0);                   // the band one reads, in front, to the right

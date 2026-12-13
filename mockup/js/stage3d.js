@@ -12,7 +12,7 @@ import { clamp, lerp, fit, damp, EASE, onFrame, frameStats, setHeavy, log, isPho
 import { asset, media } from './data.js';
 import { loadTheatre, loadHat, paintHat } from './theatre3d.js';
 import { loadAnfi } from './anfi3d.js';
-import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch, ovalTurn } from './anfie.js';
+import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch } from './anfie.js';
 import { createCloth, smoothGrid, gridNormals } from './silkcloth.js';
 import { playFilm, stopFilm, filmOf } from './film.js';
 import { createFilmStrip, buildAtlas, MOUTH_IN, loadFilmFrame } from './filmstrip.js';
@@ -538,7 +538,6 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   const anDescend = short => { descFrom = short ? SHORT_FROM : 22; const T = short ? SHORT_MS : DESCENT_MS; return tween(short ? 'ultimo-salto' : 'descida-e', T, t => { descMs = T * t; }); };
   function anLand(p, carried) {     // the 360° at eye height in the centre, facing the screen; the hint until the first move
     anState = 'galeria'; anCam = 'galeria'; anYaw = 0; anPitch = 0; galZoom = 0; anFrom = null; anCamK = 1; anHint = true; anTextIn = true;
-    edgeOK = false;   // round F2, final review: a mouse moved during the entry does not turn the room at the landing — only a fresh move arms the oval
     const t = performance.now(); log({ name: 'aterra', t }); log({ name: 'texto-entra', t }); anLanded = true; afterLanding();   // round F (Task 9): the guard's reserve from here
     if (carried) enqueue(() => chooseFrom360(p));
   }
@@ -711,11 +710,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
      One pointer at a time (a second finger is left out). The same 120° a window's width across and along; the gaze to ±89° (clampPitch) */
   const room = canvas.parentElement, dragHist = [];
   let dragId = null, flingF = null, flingT0 = 0;
-  // round F (Task 7), round F2 (Task 2): the cursor (a mouse or touchpad, never a finger) turns the 360° on a horizontal oval — still in its
-  // middle, faster toward the edge, across and up and down toward the cursor (ovalTurn) — eased in over 250 ms; never over a control (the
-  // menu's links, the filters, the names, the arrows), out of the window, mid-drag, in a transition or in reduced motion
-  let edgeX = null, edgeY = null, edgeOK = false, edgeK = 0, edgeV = 0;
-  const EDGE_SKIP = 'button, a, input, .k3-portal', EDGE_IN = 0.25;
+  // round J2 (the owner): the cursor no longer turns the 360° at the window's edges (rounds F and F2's oval is gone) — the room moves with a
+  // drag (mouse, a touchpad's click, a finger), two fingers on a touchpad and a pinch, the arrows and the themes' names
   room.addEventListener('pointerdown', e => {
     if (!anMode || anState !== 'galeria' || dragId != null) return;
     const t = e.target; if (t !== canvas && !(t.closest && t.closest('.k3-portal, .k3-hat'))) return;
@@ -1383,9 +1379,6 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       if (anSlowTest) { const t0 = performance.now(); while (performance.now() - t0 < anSlowTest); }
       runTweens(now); AN.freeze(reduced() || anStill);
       if (flingF) { if (anState !== 'galeria' || dragId != null) flingF = null; else { const v = flingF((now - flingT0) / 1000); if (!v) flingF = null; else anYaw += v * dt; } }   // round F (Task 6): the drag's inertia
-      { const o = edgeOK && anState === 'galeria' && dragId == null && !busy() && !reduced() && document.documentElement.classList.contains('stage-lock') ? ovalTurn(edgeX, edgeY, innerWidth, innerHeight) : null;   // round F2: the oval
-        const m = o ? Math.hypot(o.yaw, o.pitch) : 0;
-        if (!m) { edgeK = 0; edgeV = 0; } else { anHint = false; if (galZoom > 0) { edgeK = 0; edgeV = 0; unzoom(); } else { edgeK = Math.min(1, edgeK + dt / EDGE_IN); const e = edgeK * edgeK * (3 - 2 * edgeK); edgeV = m * e; anYaw += o.yaw * e * dt; anPitch = clampPitch(anPitch + o.pitch * e * dt); } } }
       verRoom.top = damp(verRoom.top, verRoomT.top, 8, dt); verRoom.bottom = damp(verRoom.bottom, verRoomT.bottom, 8, dt);   /* final review: «ver»'s room eased */
       if (magic.group.visible) { placeMagic(); magic.update(dt, camera); }   // round H: the magic follows the mouth, rises and fades
       if (strip && FS) stripTick(dt, now);   // round G: the strip's film (a gesture, a glide, its inertia, settling) and the centre's loop
@@ -1640,6 +1633,14 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
         path: { n: P.n, total: P.total, L: P.L, W: P.W, sC: P.sC, bandStart: P.bandStart, mouthIn: MOUTH_IN, funnelW: P.widthAt(0), pos: Array.from(P.pos), side: Array.from(P.side), nrm: Array.from(P.nrm) },
         offset: FS.offset, lead: FS.head - FS.offset, mouth: { pos: FS.mouth.pos.toArray(), dir: FS.mouth.dir.toArray() }, hat: { pos: hp, idx, col: hc },
         probes: [probe(P.sC), probe(P.sC - 1.2), probe(P.bandStart - 2)] }; },
+    /* round J2 (J2-DESIGN, point 1), tests only: the strip's hat at rest — its outline on screen (every vertex, CSS px) and how far its mouth
+       turns from the camera (the angle between the film's way out of it and the way to the camera, degrees) */
+    stripHatBox() { if (!FS || !strip) return null; syncRig(); proxyPose(1); proxy.updateMatrix(); const pa = proxy.geometry.getAttribute('position'), v = new THREE.Vector3();
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(proxy.matrix).applyMatrix4(camera.matrixWorld).project(camera);
+        const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      const to = FS.mouth.pos.clone().negate().normalize(), ang = THREE.MathUtils.radToDeg(Math.acos(Math.max(-1, Math.min(1, to.dot(FS.mouth.dir)))));
+      return { x0, y0, x1, y1, w: innerWidth, h: innerHeight, bocaGraus: ang }; },
     get anfiMagic() { const i = magic.info; let px = null; if (FS) { placeMagic(); const v = _mp.clone().project(camera); px = { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; } return { ...i, px }; },   // round H (Task 4), tests
     programs() { return renderer.info.programs.length; },
     magicColours() { if (!magic.group.visible) return null; syncRig(); const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, off = [];   // tests: the magic alone on black, each lit pixel's hue
@@ -1851,11 +1852,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     anfiFilmK(k) { if (k != null) anFilmK = k; return anFilmK; },
     anfiMix(k) { if (AN && k != null) AN.setMix(k); return AN ? AN.mix : null; },
     anfiYaw(y, p = 0) { flingF = null; anYaw = y; anPitch = p; },   // round F (Task 6): the camera set at once also ends a drag's inertia
-    // final review: armed only by a move with no button held — a drag let go inside the band leaves it off until the hand moves again
-    edgeAt(x, y, alvo, buttons = 0) { edgeX = x; edgeY = y; edgeOK = x != null && y != null && !buttons && x >= 0 && x <= innerWidth && y >= 0 && y <= innerHeight && !(alvo && alvo.closest && alvo.closest(EDGE_SKIP)); },   // round F (Task 7), F2: from work3d on every mouse move (x null: out of the window, or not a mouse)
     get anfiSeen() { return anSeen; },   // round F2: an entry already made this visit (the next one has no hat)
     get anfiCad() { return frameStats.cad; },   // round F (Task 10), tests: the display's cadence (Hz)
-    get anfiEdge() { return edgeV; },   // tests: the edge speed applied this frame (°/s)
     get anfiDim() { return AN && AN.dim ? { ...AN.dim, to: anCam, cam: anFrom && anCamK < 1 ? EASE.cam(anCamK) : 1 } : null; },   // round F (Task 8), tests: the factor, where the camera is going and how far it has got
     // round F (Task 8), tests: the room's mean luminance outside the screen, and a checksum of the film's own pixels — its inside, more
     // than 4 px from any other class (along an edge a hat or the frame blends into the film's pixel, and the hats dim)
