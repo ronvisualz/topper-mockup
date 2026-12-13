@@ -15,7 +15,7 @@ import { loadAnfi } from './anfi3d.js';
 import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch, ovalTurn } from './anfie.js';
 import { createCloth, smoothGrid, gridNormals } from './silkcloth.js';
 import { playFilm, stopFilm, filmOf } from './film.js';
-import { createFilmStrip, buildAtlas, MOUTH_IN } from './filmstrip.js';
+import { createFilmStrip, buildAtlas, MOUTH_IN, loadFilmFrame } from './filmstrip.js';
 import { createPlayer } from './player.js';
 import { createHatMagic } from './hatmagic.js';
 
@@ -315,12 +315,15 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   /* the amphitheatre (plan §15, phases C1 and C2): the opening with the silk, swaps in the seat, the 360° gallery; see C2 below */
   let anFilmK = 1;                                // C2: the film lights the room in its true proportion (was 0.6 in C1)
   const AN_LIGHT = { key: 3.8, fill: 0.1, amb: 0.015 };        // tuned against the B2 render (hats' medians) under the 60% cap
+  let filmFrame = null, filmFrameP = null;   // round J: the frame of film from Blender (filmstrip.js)
   let AN = null, anLoading = null, anMode = false, anCam = 'lugar', anYaw = 0, anPitch = 0, anFilm = [0, 0, 0], anFilmT = 0;
   const SCREEN0 = { c: SCREEN.c.clone() }, AN_SCREEN = new THREE.Vector3(0, 4.3, -7.9), AN_SCALE = 9.6 / SCREEN.w;
   const filmCv = document.createElement('canvas'); filmCv.width = filmCv.height = 16; const filmCx = filmCv.getContext('2d', { willReadFrequently: true });
   function ensureAnfi() {
     if (!anLoading) {
       const t0 = performance.now();
+      /* round J: the 3D frame's shader needs WebGL2 (texelFetch, gl_InstanceID); on WebGL1 it is not even fetched and the flat strip stays */
+      filmFrameP = (renderer.capabilities.isWebGL2 ? loadFilmFrame() : Promise.resolve(null)).then(g => { filmFrame = g; if (FS && g) FS.setFrame(g); return g; }).catch(e => { console.warn('[mockup] the 3D film frame unavailable (the flat strip stays)', e); return null; });   // round J
       anLoading = loadAnfi().then(a => {
         AN = a; AN.group.visible = false; scene.add(AN.group);
         // round G: the walls start on a dark placeholder (their programs compiled with the room); each theme's cover comes after the landing
@@ -1062,7 +1065,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   const stex = new THREE.VideoTexture(svideo); stex.colorSpace = THREE.SRGBColorSpace;
   svideo.addEventListener('playing', () => { if (FS && strip && +svideo.dataset.i === sWant) { FS.uni.uVid.value = stex; FS.uni.uVidIdx.value = sWant; FS.uni.uVidOn.value = 1; } });
   function makeStrip() {
-    if (!FS) FS = createFilmStrip({ camera: { get aspect() { return camera.aspect; }, get fov() { return camera.fov; }, add: o => stripRig.add(o), remove: o => stripRig.remove(o) } });
+    if (!FS) FS = createFilmStrip({ camera: { get aspect() { return camera.aspect; }, get fov() { return camera.fov; }, add: o => stripRig.add(o), remove: o => stripRig.remove(o) }, frame: filmFrame });
+    else if (filmFrame) FS.setFrame(filmFrame);
     return FS;
   }
   const syncRig = () => { stripRig.matrix.copy(camera.matrixWorld); stripRig.matrixWorldNeedsUpdate = true; stripRig.updateMatrixWorld(true); };
@@ -1606,11 +1610,36 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     stripFrame(i) { if (!FS || !strip) return null; const s = FS.offset - i - 0.5; syncRig(); const v = FS.pointAt(Math.max(0, s)).applyMatrix4(camera.matrixWorld).project(camera); return { s, inHat: s < 0.3, x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; },
     // round H (Task 3), tests only: the strip's faces along its path, its width at the mouth, the frames in the band one reads, a picture on its back
     stripShape() { if (!FS || !strip) return null; const pts = []; for (let s = 0; s <= FS.total; s += 0.05) pts.push([Math.round(s * 100) / 100, FS.faceAt(s)]);
-      return { faces: pts, sC: FS.sC, total: FS.total, offset: FS.offset, head: FS.head, bandFrames: FS.bandFrames(), widthMouth: FS.widthAt(MOUTH_IN), widthFull: FS.widthAt(MOUTH_IN + 1.5), share: FS.share }; },
+      return { faces: pts, sC: FS.sC, total: FS.total, offset: FS.offset, head: FS.head, bandFrames: FS.bandFrames(), widthMouth: FS.widthAt(MOUTH_IN), widthFull: FS.widthAt(FS.sC - FS.flatHalf), share: FS.share }; },
     stripBackPix() { if (!FS || !strip) return null; syncRig(); const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, pv = proxy.visible, mg = magic.group.visible; proxy.visible = false; magic.group.visible = false; FS.uni.uIdBack.value = 1;   /* the film alone (no hat, no magic) */
       const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), ac = renderer.autoClear; renderer.autoClear = true; renderer.setClearColor(0x000000, 1); renderer.render(stripScene, camera);
       const px = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); FS.uni.uIdBack.value = 0; proxy.visible = pv; magic.group.visible = mg; renderer.setClearColor(cc, ca); renderer.autoClear = ac;
       let back = 0, front = 0; for (let i = 0; i < W * H; i++) { if (px[i * 4] > 128) back++; if (px[i * 4 + 1] > 128) front++; } return { costas: back, frente: front }; },
+    // round J (Task 3), tests only: the film drawn alone (no hat, no magic) over black, then fn(pixels, width, height)
+    stripAlone(fn, id = 0) { if (!FS || !strip) return null; syncRig(); FS.uni.uIdBack.value = id; const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, pv = proxy.visible, mg = magic.group.visible; proxy.visible = false; magic.group.visible = false;
+      const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), ac = renderer.autoClear; renderer.autoClear = true; renderer.setClearColor(0x000000, 1); renderer.render(stripScene, camera);
+      const px = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); FS.uni.uIdBack.value = 0; proxy.visible = pv; magic.group.visible = mg; renderer.setClearColor(cc, ca); renderer.autoClear = ac;
+      const at = q => { const v = q.clone().applyMatrix4(camera.matrixWorld).project(camera), x = Math.round((v.x + 1) / 2 * W), y = Math.round((v.y + 1) / 2 * H); return x >= 0 && y >= 0 && x < W && y < H ? (y * W + x) * 4 : -1; };
+      return fn(px, at); },
+    // J1: the back of the film in the two loops (the middle of each frame, away from its edges): its light from p10 to p90 (0–1); all: along the
+    // whole film instead (on a phone the loops are mostly out of the frame)
+    stripLoopLight(all = false) { if (!FS || !FS.path) return null; const ids = this.stripAlone(px => px, 2), sOf = i => ids[i] / 255 + Math.round(ids[i + 1] / 255 * 64);   /* which part of the film each pixel shows */
+      return this.stripAlone((px, at) => { const out = {};
+      (all ? [[0, FS.total]] : FS.path.loops).forEach(([a, b], k) => { const ls = []; for (let s = a; s <= b; s += 0.01) { const c = FS.offset - s, fr = c - Math.floor(c); if (FS.faceAt(s) !== -1 || fr < 0.2 || fr > 0.8 || !FS.drawn(s)) continue;
+        const i = at(FS.surfaceAt(s, 0.5)); if (i < 0 || ids[i + 3] === 0 || Math.abs(sOf(i) - s) > 0.05) continue;   /* only where that part of the loop is the one seen */ ls.push((0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255); }
+        ls.sort((x, y) => x - y); const q = t => +(ls[Math.min(ls.length - 1, Math.floor(t * ls.length))] || 0).toFixed(3); out[all ? 'toda' : k ? 'direita' : 'esquerda'] = { n: ls.length, p10: q(0.1), p90: q(0.9) }; });
+      return out; }); },
+    // J6: the middle perforation of the centre frame's upper margin: the film drawn alone over black — through a hole, black
+    stripHoleSee() { if (!FS || !FS.path) return null; const s = FS.offset - (FS.centreIndex() + 0.5); return this.stripAlone((px, at) => { const i = at(FS.surfaceAt(s, 0.06)); return i < 0 ? null : { dif: Math.max(px[i], px[i + 1], px[i + 2]) }; }); },
+    // round J (Task 4), tools: the strip's numbers for the owner's .blend (mockup/tools/dump-strip-j.mjs) — all in the camera's space
+    stripDump() { if (!FS || !strip || !FS.path) return null; syncRig(); proxyPose(1); proxy.updateMatrix(); const P = FS.path, g = proxy.geometry, pa = g.getAttribute('position'), ca = g.getAttribute('color'), v = new THREE.Vector3();
+      const hp = [], hc = []; for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(proxy.matrix); hp.push(v.x, v.y, v.z); if (ca) hc.push(ca.getX(i), ca.getY(i), ca.getZ(i)); }
+      const idx = g.index ? Array.from(g.index.array) : [...Array(pa.count).keys()];
+      const probe = sv => { const q = FS.surfaceAt(sv, 0.5), w = q.clone().applyMatrix4(camera.matrixWorld).project(camera); return { cam: [q.x, q.y, q.z], px: [(w.x + 1) / 2 * innerWidth, (1 - w.y) / 2 * innerHeight] }; };
+      return { camera: { matrixWorld: Array.from(camera.matrixWorld.elements), fov: camera.fov, aspect: camera.aspect, w: innerWidth, h: innerHeight },
+        path: { n: P.n, total: P.total, L: P.L, W: P.W, sC: P.sC, bandStart: P.bandStart, mouthIn: MOUTH_IN, funnelW: P.widthAt(0), pos: Array.from(P.pos), side: Array.from(P.side), nrm: Array.from(P.nrm) },
+        offset: FS.offset, lead: FS.head - FS.offset, mouth: { pos: FS.mouth.pos.toArray(), dir: FS.mouth.dir.toArray() }, hat: { pos: hp, idx, col: hc },
+        probes: [probe(P.sC), probe(P.sC - 1.2), probe(P.bandStart - 2)] }; },
     get anfiMagic() { const i = magic.info; let px = null; if (FS) { placeMagic(); const v = _mp.clone().project(camera); px = { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; } return { ...i, px }; },   // round H (Task 4), tests
     programs() { return renderer.info.programs.length; },
     magicColours() { if (!magic.group.visible) return null; syncRig(); const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, off = [];   // tests: the magic alone on black, each lit pixel's hue

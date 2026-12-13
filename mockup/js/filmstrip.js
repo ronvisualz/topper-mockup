@@ -7,24 +7,26 @@
    Content coordinate along the film, in frame lengths: frame i covers [−(i+1), −i]; a point of the ribbon at arc length s (from the mouth, in
    frame lengths) shows content c = s − offset. Offset 0: the film's head at the mouth (all of it inside the hat). */
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildPath, WIDE, TALL, FUNNEL_W } from './filmpath.js';
 
-// the path in the window's own terms: x and y from −1 to 1 (left → right, bottom → top), z the distance from the camera in metres; the
-// first point is the hat's mouth, CENTRE the point the chosen frame sits on
-// round H: the owner's spiral — from the mouth along the bottom to the left, a roll up, the band one reads rising to the right (≈ 25° on
-// screen, as the reference's), a roll up at the right, the top band back to the left and out. flat: the half-length (frame lengths) of the
-// band one reads, untwisted; roll: the length over which each curl turns the film over (a half turn about its length)
-const WIDE = { pts: [[0.70, -0.64, 2.4], [0.30, -0.82, 2.6], [-0.22, -0.86, 2.8], [-0.66, -0.78, 3.0], [-0.90, -0.62, 3.1], [-0.84, -0.46, 2.9], [-0.56, -0.38, 2.5], [0.0, 0.0, 2.3], [0.56, 0.38, 2.5],
-  [0.84, 0.50, 2.9], [0.90, 0.68, 3.1], [0.62, 0.80, 3.1], [0.06, 0.84, 3.3], [-0.64, 0.90, 3.6], [-1.6, 1.0, 4.0]], centre: 7, share: 0.20, flat: 1.55, roll: 1.1 };
-const TALL = { pts: [[0.16, -0.84, 2.4], [-0.32, -0.88, 2.6], [-0.82, -0.80, 2.8], [-1.00, -0.56, 2.9], [-0.80, -0.30, 2.6], [0.0, -0.06, 2.2], [0.80, 0.18, 2.6], [1.00, 0.44, 2.9],
-  [0.72, 0.64, 3.1], [0.0, 0.76, 3.4], [-0.84, 0.88, 3.7], [-1.9, 1.04, 4.1]], centre: 5, share: 0.62, flat: 0.55, roll: 0.9 };
-const SEG = 700;                         // ribbon samples along the path
+// round J: the path is filmpath.js's — a coil a real film can take (no half turns, never bent sideways), the funnel along the bottom band
 export const FRAME_ASPECT = 1.5;         // a frame's length over the film's width (the picture inside it 16:9-ish)
 const OVER = 0.35;                       // how far past the first or the last frame the film may be pulled before it springs back
 export const MOUTH_IN = 0.15;            // the hat's mouth, this far along the path from its first point (frame lengths): nothing of the film before it
 const LEAD = 0.8;                        // the reel's head before round H; now worked out in layout so the film fills the S
-export const FUNNEL = { w: 0.3, len: 1.5 };   // round H: the film out of the hat's mouth at 30 % of its width, full after 1.5 frame lengths
+// round J (J-DESIGN «1 · O modelo no Blender»): the frame of film made in Blender (blender/filmstrip_j.py) — x along [0, 1], y across [0, 1],
+// z the thickness (of the width; the front +z). Shipped as a script module (base64): the artifact host serves no .glb.
+const FRAME_URL = new URL('../assets/film/film-j.glb.js', import.meta.url).href;
+export async function loadFilmFrame() {
+  const b64 = (await import(FRAME_URL)).default, bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), gltf = await new GLTFLoader().parseAsync(bin.buffer, '');
+  let geo = null; gltf.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; }); return geo;
+}
+// the picture's own light: all of it given (emissive), none taken from the lights, so the covers keep their colour (J7); the acetate's sheen
+// (a rougher gloss over the picture) still runs over it
+const PIC_EMIT = 1.0, PIC_DIFFUSE = 0.0, PIC_SHEEN = 0.15, INK_SHEEN = 0.5;   /* the ink round the picture: half the gloss, so it stays the Brand Kit's near-black */
 
-export function createFilmStrip({ camera }) {
+export function createFilmStrip({ camera, frame = null }) {
   const group = new THREE.Group(); group.name = 'fita'; group.visible = false; camera.add(group);
   const ink = new THREE.Color('#0c0c10'), paper = new THREE.Color('#e6e1dc'), back = new THREE.Color('#eeeeee');   // Brand Kit (round H: the film's back, grey #EEEEEE)
   const uni = { uOffset: { value: 0 }, uN: { value: 0 }, uAtlas: { value: null }, uCols: { value: 4 }, uRows: { value: 3 }, uVid: { value: null }, uVidIdx: { value: -1 }, uVidOn: { value: 0 },
@@ -53,46 +55,62 @@ export function createFilmStrip({ camera }) {
       /* round H: the back — no picture: the film's plain grey, its perforated margins a shade darker, the frames' edges only hinted, the holes light */
       '  if (!gl_FrontFacing) { float edge = 1.0 - step(0.12, vV) * step(vV, 0.88), div = 1.0 - smoothstep(0.0, 0.025, min(u, 1.0 - u));',
       '    col = uBack * mix(0.74, 0.60, edge); col = mix(col, uBack * 0.46, div * (1.0 - edge) * 0.55); col = mix(col, uBack * 0.95, hole); pic = 0.0; }',
+      '  if (uIdBack > 1.5) { gl_FragColor = vec4(fract(vS), floor(vS) / 64.0, 0.0, 1.0); return; }',   // round J, tests: which part of the film this pixel is
       '  if (uIdBack > 0.5) { gl_FragColor = vec4(gl_FrontFacing ? 0.0 : pic, gl_FrontFacing ? pic : 0.0, 0.0, 1.0); return; }',   // round H, tests: a picture drawn (after the back's own colour) on the back (red) or the front (green)
       '  gl_FragColor = vec4(col, uFade);',
       '#include <colorspace_fragment>',
       '}'].join('\n')
   });
   const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat); mesh.frustumCulled = false; mesh.renderOrder = 5; group.add(mesh);
-  let L = 1, W = 1, sC = 0, total = 0, len = 1, path = null, cfg = WIDE, mouth = { pos: new THREE.Vector3(), dir: new THREE.Vector3(0, 1, 0) };
-  // round H: the twist at arc length s (frame lengths) and the film's width there (of W) — one function each, for the ribbon and the tests
-  // the half turn: none across the band one reads, π past each roll (the other face to us)
-  const twistAt = s => { const d = Math.abs(s - sC); return (s < sC ? 1 : -1) * Math.PI * THREE.MathUtils.smootherstep(d, cfg.flat, cfg.flat + cfg.roll); };
-  const widthAt = s => THREE.MathUtils.lerp(FUNNEL.w, 1, THREE.MathUtils.smootherstep(s, MOUTH_IN, MOUTH_IN + FUNNEL.len));   // the funnel
+  /* round J (Task 3): the 3D film — the Blender frame repeated along the film (one copy per frame, a window of copies that slides with the
+     film) and bent on the graphics card along the coil (the path's samples in a float texture: position, across, the front's normal), lit by
+     the strip scene's lights. The flat ribbon above stays, unseen, for the click (the ray cannot see a shape bent on the card). */
+  const filmUni = { uPath: { value: null }, uN3: { value: 1 }, uTotal: { value: 1 }, uL: { value: 1 }, uW: { value: 1 }, uFunW: { value: FUNNEL_W }, uBandStart: { value: 1 }, uMouthIn: { value: MOUTH_IN }, uJ0: { value: 0 } };
+  let film = null, pathTex = null;
+  function setFrame(geo) {
+    if (film || !geo) return;
+    const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; g.setAttribute('position', geo.getAttribute('position')); g.setAttribute('normal', geo.getAttribute('normal')); g.instanceCount = 0;
+    const fm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0, transparent: true, toneMapped: false });
+    fm.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, uni, filmUni);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + "\nuniform highp sampler2D uPath; uniform float uN3; uniform float uTotal; uniform float uL; uniform float uW; uniform float uFunW; uniform float uBandStart; uniform float uMouthIn; uniform float uJ0; uniform float uOffset;\nvarying float vS; varying float vV; varying float vNz; varying float vFi;\nvec3 jPath(int row, float s) { float x = clamp(s / uTotal, 0.0, 1.0) * (uN3 - 1.0), f = floor(x); int i = int(f), j = min(i + 1, int(uN3) - 1);\n  return mix(texelFetch(uPath, ivec2(i, row), 0).xyz, texelFetch(uPath, ivec2(j, row), 0).xyz, x - f); }").replace('#include <beginnormal_vertex>', "\n  float jFi = uJ0 + float(gl_InstanceID) + position.x, jS = uOffset - jFi;          // this copy's frame, the vertex's arc length\n  vec3 jP = jPath(0, jS), jSd = normalize(jPath(1, jS)), jNn = normalize(jPath(2, jS)), jT = cross(jSd, jNn);\n  float jW = uFunW + (1.0 - uFunW) * smoothstep(uMouthIn, uBandStart, jS);           // the funnel\n  vec3 jNm = normal / vec3(uL, uW * jW, uW);                                           // the model's normal under the frame's own scale\n  vec3 objectNormal = normalize(-jNm.x * jT - jNm.y * jSd + jNm.z * jNn);              // along: −T (s falls as x grows); across: −side; thickness: the front\n  vS = jS; vV = position.y; vNz = normal.z; vFi = jFi;").replace('#include <begin_vertex>', "\n  vec3 transformed = jP + jSd * (0.5 - position.y) * uW * jW + jNn * position.z * uW;");
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + "\nuniform float uOffset; uniform float uN; uniform sampler2D uAtlas; uniform float uCols; uniform float uRows; uniform sampler2D uVid; uniform float uVidIdx; uniform float uVidOn;\nuniform vec3 uInk; uniform vec3 uPaper; uniform vec3 uBack; uniform float uFade; uniform float uLead; uniform float uHide; uniform float uIdBack; uniform float uTotal;\nvarying float vS; varying float vV; varying float vNz; varying float vFi;\nfloat jPic = 0.0, jRough = 0.4, jSheen = 1.0; vec3 jImg = vec3(0.0);").replace('#include <color_fragment>', '#include <color_fragment>\n' + "\n  if (vS < uHide || vFi < -uLead || vS > uTotal) discard;                             // inside the hat; past the reel's head; past the path's end\n  float jI = floor(vFi), jU = vFi - jI; vec3 jCol;\n  if (vNz > 0.5) {                                                                     // the front: the picture in its window, the film's ink around it\n    jCol = uInk + vec3(0.012); jRough = 0.5; jSheen = INK_SHEEN;\n    float pu = (jU - 0.05) / 0.90, pv = (vV - 0.12) / 0.76;\n    if (pu > 0.0 && pu < 1.0 && pv > 0.0 && pv < 1.0) { vec2 q = vec2(1.0 - pu, 1.0 - pv);\n      if (jI >= 0.0 && jI < uN) { if (uVidOn > 0.5 && abs(jI - uVidIdx) < 0.5) jImg = texture2D(uVid, q).rgb;\n        else { float ci = mod(jI, uCols), ri = floor(jI / uCols); jImg = texture2D(uAtlas, vec2((ci + q.x) / uCols, 1.0 - (ri + 1.0 - q.y) / uRows)).rgb; }\n        jPic = 1.0; jCol = jImg; jRough = 0.6; jSheen = PIC_SHEEN; }\n      else jCol = uPaper * 0.09; }                                                     // blank film: the reel's leader\n  } else if (vNz < -0.5) {                                                             // the back (round H: the film's plain grey, the margins a shade darker, the frames' edges hinted)\n    float edge = 1.0 - step(0.12, vV) * step(vV, 0.88), div = 1.0 - smoothstep(0.0, 0.025, min(jU, 1.0 - jU));\n    jCol = uBack * mix(0.74, 0.60, edge); jCol = mix(jCol, uBack * 0.46, div * (1.0 - edge) * 0.55); jRough = 0.45;\n  } else { jCol = uPaper; jRough = 0.5; }                                              // the edges and the holes' walls\n  diffuseColor.rgb = jCol * (jPic > 0.5 ? JPIC_DIFFUSE : 1.0); diffuseColor.a *= uFade;".replace('JPIC_DIFFUSE', PIC_DIFFUSE.toFixed(3)).replace('INK_SHEEN', INK_SHEEN.toFixed(3)).replace('PIC_SHEEN', PIC_SHEEN.toFixed(3)))
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = jRough;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += jImg * jPic * ' + PIC_EMIT.toFixed(3) + ';')
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directSpecular *= jSheen;')
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + "\n  if (uIdBack > 1.5) gl_FragColor = vec4(fract(vS), floor(vS) / 64.0, 0.0, 1.0);         // tests: which part of the film this pixel is\n  else if (uIdBack > 0.5) gl_FragColor = vec4(vNz < -0.5 ? jPic : 0.0, vNz > 0.5 ? jPic : 0.0, 0.0, 1.0);   // tests: a picture on the back (red) or the front (green)");
+    };
+    fm.customProgramCacheKey = () => 'film-j';
+    film = new THREE.Mesh(g, fm); film.name = 'pelicula'; film.frustumCulled = false; film.renderOrder = 5;
+    film.onBeforeRender = () => { filmUni.uJ0.value = Math.floor(st.offset - total) - 1; };   // the copies' window: from past the path's end back to the mouth
+    group.add(film); mesh.visible = false; if (P) fillPath();
+  }
+  function fillPath() {
+    if (!film || !P) return; const n = P.n, d = new Float32Array(n * 3 * 4);
+    for (let k = 0; k < n; k++) for (let r = 0; r < 3; r++) { const a = [P.pos, P.side, P.nrm][r], o = (r * n + k) * 4; d[o] = a[k * 3]; d[o + 1] = a[k * 3 + 1]; d[o + 2] = a[k * 3 + 2]; d[o + 3] = 1; }
+    if (pathTex) pathTex.dispose(); pathTex = new THREE.DataTexture(d, n, 3, THREE.RGBAFormat, THREE.FloatType); pathTex.minFilter = pathTex.magFilter = THREE.NearestFilter; pathTex.needsUpdate = true;
+    filmUni.uPath.value = pathTex; filmUni.uN3.value = n; filmUni.uTotal.value = P.total; filmUni.uL.value = P.L; filmUni.uW.value = P.W; filmUni.uBandStart.value = P.bandStart;
+    film.geometry.instanceCount = Math.ceil(P.total) + 3;
+  }
+  let L = 1, W = 1, sC = 0, total = 0, P = null, tall = false, mouth = { pos: new THREE.Vector3(), dir: new THREE.Vector3(0, 1, 0) };
+  // round J: the film's width there (of W): the funnel, from the path
+  const widthAt = s => (P ? P.widthAt(s) : 1);
   let lead = LEAD;
-  const FLAT = () => cfg.flat || 1.2;
-  // the path in camera space for this window (its lens and shape): the points, the ribbon, the frame's length and the centre's arc length
+  const FLAT = () => (P ? P.flatHalf : 1.2);
+  // the path in camera space for this window (its lens and shape): filmpath.js's coil, and the ribbon along it
   function layout() {
-    const asp = camera.aspect, tall = asp < 1, f = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); cfg = tall ? TALL : WIDE;
-    const P = cfg.pts.map(([x, y, z]) => new THREE.Vector3(x * f * asp * z, y * f * z, -z));
-    const zc = cfg.pts[cfg.centre][2]; L = cfg.share * 2 * f * asp * zc; W = L / FRAME_ASPECT;
-    const curve = new THREE.CatmullRomCurve3(P, false, 'centripetal'), lens = curve.getLengths(SEG); len = lens[SEG]; path = curve;
-    // the centre's arc length: the sample nearest the centre point
-    let best = 0, bd = 1e9; for (let k = 0; k <= SEG; k++) { const d = curve.getPointAt(k / SEG).distanceTo(P[cfg.centre]); if (d < bd) { bd = d; best = k; } }
-    sC = (best / SEG) * len / L; total = len / L;
+    tall = camera.aspect < 1; P = buildPath(THREE, { aspect: camera.aspect, fov: camera.fov, tall }); L = P.L; W = P.W; sC = P.sC; total = P.total;
     lead = total + 1 + OVER - (sC + 0.5); uni.uLead.value = lead;   // round H: the S always full: the reel's head past the path's end with the first video at the centre
-    const pos = new Float32Array((SEG + 1) * 6), aS = new Float32Array((SEG + 1) * 2), aV = new Float32Array((SEG + 1) * 2), idx = [];
-    const p = new THREE.Vector3(), t = new THREE.Vector3(), s0 = new THREE.Vector3(), toCam = new THREE.Vector3(), q = new THREE.Quaternion();
-    for (let k = 0; k <= SEG; k++) {
-      const u = k / SEG; curve.getPointAt(u, p); curve.getTangentAt(u, t); toCam.copy(p).negate().normalize();
-      s0.crossVectors(t, toCam).normalize();
-      // a twist where the film turns (the curls), none across the part one reads: as in the reference, the bands show their other face
-      const s = u * len / L, tw = twistAt(s);
-      q.setFromAxisAngle(t, tw); s0.applyQuaternion(q);
-      const hw = W / 2 * widthAt(s);
-      pos.set([p.x - s0.x * hw, p.y - s0.y * hw, p.z - s0.z * hw, p.x + s0.x * hw, p.y + s0.y * hw, p.z + s0.z * hw], k * 6);
+    const n = P.n, SEG = n - 1, pos = new Float32Array(n * 6), aS = new Float32Array(n * 2), aV = new Float32Array(n * 2), idx = [];
+    for (let k = 0; k < n; k++) {
+      const s = P.s[k], hw = W / 2 * P.widthAt(s), o = k * 3, px = P.pos[o], py = P.pos[o + 1], pz = P.pos[o + 2], sx = -P.side[o], sy = -P.side[o + 1], sz = -P.side[o + 2];   /* v = 0 on the band's upper edge, the front wound toward the camera (as round H) */
+      pos.set([px - sx * hw, py - sy * hw, pz - sz * hw, px + sx * hw, py + sy * hw, pz + sz * hw], k * 6);
       aS.set([s, s], k * 2); aV.set([0, 1], k * 2);
       if (k < SEG) { const a = k * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.BufferAttribute(aS, 1)); g.setAttribute('aV', new THREE.BufferAttribute(aV, 1));
-    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((SEG + 1) * 4).map((_, j) => (j % 2 ? (Math.floor(j / 2) % 2) : aS[Math.floor(j / 2)])), 2)); g.setIndex(idx);
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 4).map((_, j) => (j % 2 ? (Math.floor(j / 2) % 2) : aS[Math.floor(j / 2)])), 2)); g.setIndex(idx);
     mesh.geometry.dispose(); mesh.geometry = g;
-    mouth.pos.copy(P[0]); curve.getTangentAt(0, mouth.dir);
+    mouth.pos.copy(P.mouth.pos); mouth.dir.copy(P.mouth.dir); fillPath();
   }
   // the film's position along the path, its pull and its settling on a frame
   const st = { offset: 0, vel: 0, n: 0, idle: 1e9, settle: true };
@@ -110,27 +128,32 @@ export function createFilmStrip({ camera }) {
     }
     uni.uOffset.value = st.offset;
   }
+  if (frame) setFrame(frame);
   const centreIndex = () => Math.max(0, Math.min(st.n - 1, Math.round(st.offset - lo())));
   return {
-    group, mesh, mat, uni, layout, update, nudge,
-    get L() { return L; }, get W() { return W; }, get sC() { return sC; }, get total() { return total; }, get mouth() { return mouth; }, get tall() { return cfg === TALL; },
+    group, mesh, mat, uni, layout, update, nudge, setFrame, get film() { return film; },
+    get L() { return L; }, get W() { return W; }, get sC() { return sC; }, get total() { return total; }, get mouth() { return mouth; }, get tall() { return tall; }, get path() { return P; },
     get shut() { return MOUTH_IN - lead; },   // the offset with the film's head at the hat's mouth: all of it inside
     get offset() { return st.offset; }, set offset(v) { st.offset = v; uni.uOffset.value = v; },
     get n() { return st.n; }, set n(v) { st.n = v; uni.uN.value = v; },
     get settled() { return st.settle; }, get idle() { return st.idle; },
     centreIndex, offsetFor: i => lo() + i, lo, hi,
     // the point of the path at arc length s (frame lengths from the mouth), in the camera's space; a frame's middle: s = offset − i − ½
-    pointAt(s, v = new THREE.Vector3()) { return path ? path.getPointAt(Math.max(0, Math.min(1, s * L / len)), v) : v.set(0, 0, -1); },
+    pointAt(s, v = new THREE.Vector3()) { if (!P) return v.set(0, 0, -1); const x = Math.max(0, Math.min(P.n - 1, s / P.total * (P.n - 1))), i = Math.min(P.n - 2, Math.floor(x)), t = x - i, a = i * 3, b = a + 3;
+      return v.set(P.pos[a] + (P.pos[b] - P.pos[a]) * t, P.pos[a + 1] + (P.pos[b + 1] - P.pos[a + 1]) * t, P.pos[a + 2] + (P.pos[b + 2] - P.pos[a + 2]) * t); },
+    // round J: a point of the film's surface at arc length s and v across (0 the upper edge, 1 the lower), in the camera's space
+    surfaceAt(s, v, out = new THREE.Vector3()) { this.pointAt(s, out); if (!P) return out; const x = Math.max(0, Math.min(P.n - 1, Math.round(s / P.total * (P.n - 1)))) * 3, h = W * widthAt(s) * (0.5 - v);
+      return out.set(out.x + P.side[x] * h, out.y + P.side[x + 1] * h, out.z + P.side[x + 2] * h); },
     // which frame (video index) a hit on the ribbon falls on, or −1 (the leader, the picture's margin)
     frameAt(hitS) { const fi = st.offset - hitS, i = Math.floor(fi); return i >= 0 && i < st.n ? i : -1; },
     drawn(hitS) { return hitS >= MOUTH_IN && st.offset - hitS >= -lead; },
     // round H: the face turned to the camera at arc length s (+1 the front, −1 the back), the film's width there (of W), the frames whole in
     // the band one reads (untwisted, all of each frame within it); where the path ends (frame lengths)
-    faceAt(s) { return Math.abs(twistAt(s)) < Math.PI / 2 ? 1 : -1; }, widthAt, get share() { return cfg.share; }, get head() { return st.offset + lead; },
+    faceAt(s) { return P ? P.faceAt(s) : 1; }, widthAt, get share() { return (tall ? TALL : WIDE).share; }, get flatHalf() { return FLAT(); }, get head() { return st.offset + lead; },
     bandFrames() { let n = 0; for (let i = 0; i < st.n; i++) { const a = st.offset - i - 1, b = st.offset - i; if (a >= sC - FLAT() - 1e-6 && b <= sC + FLAT() + 1e-6) n++; } return n; },   // is there film at that point of the path (out of the hat, not past its head)
     goTo(i) { st.offset = lo() + i; st.idle = 1e9; st.settle = true; uni.uOffset.value = st.offset; },
     hold() { st.idle = 0; st.settle = false; },
-    dispose() { camera.remove(group); mesh.geometry.dispose(); mat.dispose(); }
+    dispose() { camera.remove(group); mesh.geometry.dispose(); mat.dispose(); if (film) { film.geometry.dispose(); film.material.dispose(); } if (pathTex) pathTex.dispose(); }
   };
 }
 
