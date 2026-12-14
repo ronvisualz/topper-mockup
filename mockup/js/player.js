@@ -73,12 +73,12 @@ export function createPlayer({ video, root, fallback = null }) {   // round I: f
   bar.addEventListener('pointerdown', e => e.stopPropagation());   // the bar is not the room: no drag, no click outside
   for (const ev of ['timeupdate', 'durationchange', 'progress', 'play', 'pause', 'volumechange', 'loadedmetadata']) video.addEventListener(ev, render);
   // any gesture in Work arms the sound; inside it, the element is played (WebKit lets an element played in a gesture play with sound later)
-  let unlocks = 0;
+  let unlocks = 0, unlockTok = 0;   // round K: keepPlaying() cancels an unlock's pending pause (the projector switched on in the same click)
   function unlock() { armed = true; if (!video.currentSrc && !video.getAttribute('src')) return;
     if (!video.paused) { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); return; }
     if (inVer) return;   /* paused in «ver»: the gesture's own handler plays or pauses (a play here let Space's toggle pause it again) */
     // final review: paused (the strip open, a wall's film on): played in the gesture all the same, then paused again — unless «ver» has come meanwhile
-    unlocks++; const src = video.currentSrc, back = () => { if (!inVer && video.currentSrc === src) video.pause(); }; const pr = video.play(); if (pr && pr.then) pr.then(back, () => {}); else back(); }
+    unlocks++; const src = video.currentSrc, tok = ++unlockTok, back = () => { if (tok === unlockTok && !inVer && video.currentSrc === src) video.pause(); }; const pr = video.play(); if (pr && pr.then) pr.then(back, () => {}); else back(); }
   addEventListener('pointermove', e => { if (inVer && e.pointerType === 'mouse') wake(); }, { passive: true });
   addEventListener('pointerdown', e => { if (inVer && e.pointerType !== 'mouse') wake(); }, { passive: true, capture: true });   /* final review: a tap shows the bar */
   /* each frame: in «ver» or not, and the screen's lower edge in CSS px { left, right, bottom } */
@@ -99,7 +99,7 @@ export function createPlayer({ video, root, fallback = null }) {   // round I: f
   }
   const show = rect => sync(true, rect), hide = () => sync(false, null);
   return {
-    unlock, sync, show, hide, seek, skip, toggle, mute, handOff, resumeAt, wake, bar, fullscreen, exitFullscreen,
+    unlock, keepPlaying() { unlockTok++; }, sync, show, hide, seek, skip, toggle, mute, handOff, resumeAt, wake, bar, fullscreen, exitFullscreen,
     isFullscreen: fsNow,   // the final review: the room is not drawn behind full screen
     get fsJustEnded() { return performance.now() - fsExitAt < 700; },   // round I: the Esc that left full screen is not also «leave ver»
     get state() { return { visivel: !bar.hidden && shown, emVer: inVer, som: !video.muted && video.volume > 0, volume: video.volume, tempo: video.currentTime, duracao: video.duration, pausa: video.paused, armado: armed, desbloqueios: unlocks, ecraInteiro: fsNow() }; }

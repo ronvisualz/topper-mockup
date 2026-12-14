@@ -77,7 +77,7 @@ export function createWorkPage(root, { hat, canvas, reduced, go, no3D, theatreOn
   $('.k3-hats', root).addEventListener('click', e => { const b = e.target.closest('.k3-hat'); if (b && s3 && !afterDrag(e)) s3.pick(+b.dataset.i); });
   // round E: in the 360° a hat (the next work comes out of it), a portal, or the screen (straight to «ver»); in «ver» a hat
   c3.addEventListener('click', e => { if (!s3) return; const st = anState(), x = e.clientX, y = e.clientY;
-    if (st === 'galeria') { if (s3.dragged) return; const h = s3.pickAt(x, y); if (h >= 0) { s3.pick(h); return; } const k = s3.portalAt(x, y); if (k >= 0) { s3.choosePortal(k); return; } if (s3.screenAt(x, y)) s3.toView(); return; }
+    if (st === 'galeria') { if (s3.dragged) return; const h = s3.pickAt(x, y); if (h >= 0) { s3.pick(h); return; } const k = s3.portalAt(x, y); if (k >= 0) { s3.choosePortal(k); return; } if (s3.projectorAt && s3.projectorAt(x, y)) { s3.holoToggle(); return; } if (s3.screenAt(x, y)) s3.toView(); return; }   /* round K: the projector, a hidden switch */
     if (st && st !== 'lugar' && st !== 'ver') return; const i = s3.pickAt(x, y); if (i >= 0) { s3.pick(i); return; }
     // round F (Task 8): in «ver», a click (not a swipe) outside the screen and the hats goes back to the 360° — not with the case study open
     // round I: a click on the screen itself is the film's, as on YouTube — a mouse pauses or plays; a finger only shows the bar (the player)

@@ -18,6 +18,7 @@ import { playFilm, stopFilm, filmOf } from './film.js';
 import { createFilmStrip, buildAtlas, MOUTH_IN, loadFilmFrame } from './filmstrip.js';
 import { createPlayer } from './player.js';
 import { createHatMagic } from './hatmagic.js';
+import { createHolo } from './holo.js';
 
 const RED = 0xe02727;
 const HAT_COLOURS = [0xfbae9c, 0x81cfe3, 0xffc718, 0x2f77b1, 0xe02727, 0x2a7928];   // Brand Kit order: pink, light blue, yellow, blue, red, green
@@ -316,6 +317,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   let anFilmK = 1;                                // C2: the film lights the room in its true proportion (was 0.6 in C1)
   const AN_LIGHT = { key: 3.8, fill: 0.1, amb: 0.015 };        // tuned against the B2 render (hats' medians) under the 60% cap
   let filmFrame = null, filmFrameP = null;   // round J: the frame of film from Blender (filmstrip.js)
+  let HOLO = null;   // round K: the hologram projector (holo.js) — its k (0 off … 1 on) fades the big screen and the screen's light
+  const holoK = () => (anMode && HOLO ? HOLO.k : 1);
   let AN = null, anLoading = null, anMode = false, anCam = 'lugar', anYaw = 0, anPitch = 0, anFilm = [0, 0, 0], anFilmT = 0;
   const SCREEN0 = { c: SCREEN.c.clone() }, AN_SCREEN = new THREE.Vector3(0, 4.3, -7.9), AN_SCALE = 9.6 / SCREEN.w;
   const filmCv = document.createElement('canvas'); filmCv.width = filmCv.height = 16; const filmCx = filmCv.getContext('2d', { willReadFrequently: true });
@@ -328,7 +331,10 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
         AN = a; AN.group.visible = false; scene.add(AN.group);
         // round G: the walls start on a dark placeholder (their programs compiled with the room); each theme's cover comes after the landing
         AN.setPosters(wallTex);
-        AN.readyMs = Math.round(performance.now() - t0); log({ name: 'anfi-ready', ms: AN.readyMs }); return AN;
+        /* round K: the hologram projector (its light live, never baked) — part of the room before the room is ready, so its programs are
+           compiled under the veil with the rest (added later, they compiled in the entry: frames of 80–90 ms, F3/F5) */
+        return createHolo().then(h => { HOLO = h; AN.group.add(h.group); camera.layers.enable(1); }).catch(e => console.warn('[mockup] the projector unavailable', e))
+          .then(() => { AN.readyMs = Math.round(performance.now() - t0); log({ name: 'anfi-ready', ms: AN.readyMs }); return AN; });
       }).catch(e => { console.warn('[mockup] amphitheatre unavailable', e); return null; });
     }
     return anLoading;
@@ -756,7 +762,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     // the final review of E2: the film's gloss on the room eased as its light is (it jumped in one frame at the first reading)
     const tl0 = anFilm.lin || [0.005, 0.005, 0.005]; if (!anFilm.linS) anFilm.linS = [0.005, 0.005, 0.005];
     for (let i = 0; i < 3; i++) anFilm.linS[i] += (tl0[i] - anFilm.linS[i]) * kF;
-    const on = screen.visible ? 1 : 0, e = AN.screenMat.uniforms.uEmit.value * on, lin = anFilm.linS;
+    const on = screen.visible ? holoK() : 0, e = AN.screenMat.uniforms.uEmit.value * on, lin = anFilm.linS;   // round K: the projector off takes the screen's light with it
     AN.setFilm([anFilm[0] * anFilmK * on, anFilm[1] * anFilmK * on, anFilm[2] * anFilmK * on]); AN.setScreen([lin[0] * e, lin[1] * e, lin[2] * e]);
     filmScr = (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]) * e;   // tests only (E2): the film's gloss on the room, its luminance
   }
@@ -1102,6 +1108,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     const v = strip.p.theme.videos[i]; sWant = i; FS.uni.uVidOn.value = 0; svideo.dataset.i = i;
     svideo.src = asset(media(v.id, 'loop.mp4')); svideo.load(); const pr = svideo.play(); if (pr && pr.catch) pr.catch(() => {});
   }
+  // round K: the projector's hidden switch — off: the beam goes out, the screen fades away and its film stops; on: back, the film again
+  function holoSet(v) { if (!HOLO || HOLO.on === v) return; HOLO.set(v); if (!v) video.pause(); else if (video.getAttribute('src') || filmOf(video)) { player.keepPlaying(); const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); } }   /* keepPlaying: the click's own sound unlock would pause it again */
   function stopLoop() { svideo.pause(); if (svideo.getAttribute('src')) { svideo.removeAttribute('src'); svideo.load(); } sWant = -1; sAt = 0; if (FS) FS.uni.uVidOn.value = 0; }
   async function openStrip(p, back = false) {
     if (!anMode || !AN || !p || strip || !(anState === 'galeria' || anState === 'ver')) return;
@@ -1378,6 +1386,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     if (anMode && AN) {
       if (anSlowTest) { const t0 = performance.now(); while (performance.now() - t0 < anSlowTest); }
       runTweens(now); AN.freeze(reduced() || anStill);
+      if (HOLO) { if (!HOLO.on && anState !== 'galeria') holoSet(true); HOLO.update(dt, now, reduced(), { still: anStill || reduced(), beam: anState !== 'ver' && anState !== 'fita' }); }   // round K: the screen back by itself out of the 360° (a film chosen, the entry)
       if (flingF) { if (anState !== 'galeria' || dragId != null) flingF = null; else { const v = flingF((now - flingT0) / 1000); if (!v) flingF = null; else anYaw += v * dt; } }   // round F (Task 6): the drag's inertia
       verRoom.top = damp(verRoom.top, verRoomT.top, 8, dt); verRoom.bottom = damp(verRoom.bottom, verRoomT.bottom, 8, dt);   /* final review: «ver»'s room eased */
       if (magic.group.visible) { placeMagic(); magic.update(dt, camera); }   // round H: the magic follows the mouth, rises and fades
@@ -1414,8 +1423,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     if (!tl.render) camK = damp(camK, 0, 1000 / T_CAM_BACK * 3, dt);
     // the screen floats ±4 cm over 7 s — round I: not in the amphitheatre, where the big screen is the player and holds still
     const fl = still || anMode ? 0 : Math.sin(now / 1000 * Math.PI * 2 / 7) * 0.04;
-    screen.position.copy(shown.pos).add(new THREE.Vector3(0, fl, 0)); screen.scale.setScalar(Math.max(0.001, shown.scale) * (anMode ? AN_SCALE : 1)); screenMat.opacity = shown.op; screen.visible = shown.op > 0.001 && !anNoScreen;
-    if (anMode && AN) { AN.screenMat.uniforms.map.value = screenMat.map; AN.screenMat.uniforms.uVid.value = screenMat.map && screenMat.map.isVideoTexture ? 1 : 0; AN.screenMat.uniforms.uOp.value = shown.op;   // the shafts keep off the screen only while it shows (a negative size: no screen)
+    screen.position.copy(shown.pos).add(new THREE.Vector3(0, fl, 0)); screen.scale.setScalar(Math.max(0.001, shown.scale) * (anMode ? AN_SCALE : 1)); screenMat.opacity = shown.op * holoK(); screen.visible = shown.op * holoK() > 0.001 && !anNoScreen;
+    if (anMode && AN) { AN.screenMat.uniforms.map.value = screenMat.map; AN.screenMat.uniforms.uVid.value = screenMat.map && screenMat.map.isVideoTexture ? 1 : 0; AN.screenMat.uniforms.uOp.value = shown.op * holoK();   // the shafts keep off the screen only while it shows (a negative size: no screen)
       if (AN.setNoScreen) AN.setNoScreen(screen.position, screen.visible ? SCREEN.w / 2 * screen.scale.x : -1, screen.visible ? SCREEN.h / 2 * screen.scale.y : -1); }
     refl.visible = screen.visible && shown.scale > 0.98 && !anMode; reflMat.uniforms.uO.value = 0.18 * shown.op;
     // hats: lifted 0.15 m and lit when theirs is on the screen; out of the filter they sink under the stage — round E: not in the
@@ -1569,7 +1578,8 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     screenVisible() { const c = screen.position, s = screen.scale.x; camera.updateMatrixWorld(); let behind = false;
       const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => { const v = new THREE.Vector3(c.x + a * SCREEN.w / 2 * s, c.y + b * SCREEN.h / 2 * s, c.z); if (v.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) behind = true; return this.project(v); });
       if (behind) return 0; const xs = pts.map(q => q.x), ys = pts.map(q => q.y), l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys), A = (r - l) * (b - t);
-      return A > 0 ? Math.max(0, Math.min(innerWidth, r) - Math.max(0, l)) * Math.max(0, Math.min(innerHeight, b) - Math.max(0, t)) / A : 0; },
+      /* round K: × the projector's k — the screen switched off counts as out of view (its caption goes with it, the owner asked) */
+      return A > 0 ? holoK() * Math.max(0, Math.min(innerWidth, r) - Math.max(0, l)) * Math.max(0, Math.min(innerHeight, b) - Math.max(0, t)) / A : 0; },
     // E3 (point 1): the share of a band of the window, rows y0–y1 (px from the top), with the screen behind it — a ray from the camera
     // through each point of a 24 × 3 grid, against the screen's plane; continuous as the camera turns, a corner behind it or not
     screenBehind(y0, y1) { const c = screen.position, s = screen.scale.x, hw = SCREEN.w / 2 * s, hh = SCREEN.h / 2 * s, o = camera.position; camera.updateMatrixWorld(); let n = 0;
@@ -1641,6 +1651,16 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
         const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
       const to = FS.mouth.pos.clone().negate().normalize(), ang = THREE.MathUtils.radToDeg(Math.acos(Math.max(-1, Math.min(1, to.dot(FS.mouth.dir)))));
       return { x0, y0, x1, y1, w: innerWidth, h: innerHeight, bocaGraus: ang }; },
+    // round K, tests: the projector — on, k, the screen shown, the screen's light on the room, the film paused; where its lens and its click land (px)
+    get holo() { if (!HOLO) return null; const pr = v => { const q = v.clone().applyMatrix4(HOLO.group.matrixWorld).project(camera); return { x: (q.x + 1) / 2 * innerWidth, y: (1 - q.y) / 2 * innerHeight }; };
+      return { on: HOLO.on, k: +HOLO.k.toFixed(3), ecra: screen.visible, luzEcra: +filmScr.toFixed(4), filmeParado: video.paused, px: pr(HOLO.lens), hit: pr(HOLO.hit.position) }; },
+    // round K, tests: the projector's light alone over black — the share of the window it lights and its mean colour (0–255)
+    holoAlone() { if (!HOLO || !AN) return null; const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, off = [];
+      scene.children.forEach(o => { if (o.visible && o !== AN.group) { off.push(o); o.visible = false; } }); AN.group.children.forEach(o => { if (o.visible && o !== HOLO.group) { off.push(o); o.visible = false; } });
+      const bg = scene.background, cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(); scene.background = null; renderer.setClearColor(0x000000, 1); renderer.render(scene, camera);
+      const px = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); off.forEach(o => { o.visible = true; }); scene.background = bg; renderer.setClearColor(cc, ca);
+      let n = 0; const m = [0, 0, 0]; for (let i = 0; i < W * H; i++) { const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2]; if (r + g + b > 24) { n++; m[0] += r; m[1] += g; m[2] += b; } }
+      return { share: +(n / (W * H)).toFixed(4), mean: n ? m.map(v => Math.round(v / n)) : [0, 0, 0] }; },
     get anfiMagic() { const i = magic.info; let px = null; if (FS) { placeMagic(); const v = _mp.clone().project(camera); px = { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; } return { ...i, px }; },   // round H (Task 4), tests
     programs() { return renderer.info.programs.length; },
     magicColours() { if (!magic.group.visible) return null; syncRig(); const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, off = [];   // tests: the magic alone on black, each lit pixel's hue
@@ -1658,6 +1678,9 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     get player() { return player; },   // round H
     setVerRoom(top, bottom) { verRoomT.top = top; verRoomT.bottom = bottom; },   /* final review: a target, eased each frame (no snap of the camera) */
     mediaSound() { const lb = document.getElementById('lbVideo'); return [video, pvideo, svideo, lb].filter(v => v && !v.muted && v.volume > 0 && !v.paused).length; },   // tests: the elements heard now
+    projectorAt(x, y) { if (!HOLO || !anMode || anState !== 'galeria') return false; const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera); return ray.intersectObject(HOLO.hit, false).length > 0; },   // round K
+    holoToggle() { if (HOLO) holoSet(!HOLO.on); },
+    holoDraw(v) { if (HOLO) HOLO.group.visible = !!v; },   // round K, tests: the projector drawn or not (the room measured without it)
     screenAt(x, y) { const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera); return screen.visible && ray.intersectObject(screen, false).length > 0; },
     focusedPortal() { return anPortal; },
     portalAt(x, y) { if (!AN) return -1; const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera); const hit = ray.intersectObjects(AN.posters, false)[0], k = hit ? AN.posters.indexOf(hit.object) : -1; return k >= 0 && portalIn(k) ? k : -1; },   // a filtered-out portal takes no click
