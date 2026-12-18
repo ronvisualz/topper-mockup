@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { GLSL_NIGHT, MOON_HEX, NIGHT, nightUniforms, nightOf, PANO } from './nightsky.js';
 
 const DIR = new URL('../assets/anfi/', import.meta.url).href;
 /* round F (F-DESIGN «Antes do Work»): the room's files downloaded in the background, at a low priority, one at a time, and kept as they
@@ -22,7 +23,8 @@ const kept = new Map(); let prefetchP = null;
 export function roomFiles(info) {
   return ['anfi-static.glb.js', 'anfi-live.glb.js', ...['casca', 'resto'].flatMap(s => ['aberto', 'sessao', 'tela'].map(k => `lm-${s}-${k}.png`)), 'lut-agx.png',
     'tile-wood.jpg', 'tile-bench.jpg', 'tile-stone.jpg', 'tile-stone-black.jpg',
-    ...(info.forest ? [info.forest.glb + '.js', info.forest.atlas, 'lm-casca-sol.png', 'lm-resto-sol.png'] : ['forest-near.png', 'forest-mid.png', 'forest-far.png'])];
+    ...(info.forest ? [info.forest.glb + '.js', info.forest.atlas, 'lm-casca-sol.png', 'lm-resto-sol.png'] : ['forest-near.png', 'forest-mid.png', 'forest-far.png']),
+    ...(nightOf(info) ? ['anfi-cume.glb.js', PANO.img, PANO.mask] : [])];   // round M: the summit behind the screen, the mountains' panorama
 }
 export function prefetchAnfi() {
   return prefetchP || (prefetchP = (async () => {
@@ -108,6 +110,7 @@ const SKY = 'uniform vec3 uSkyTop; uniform vec3 uSkyFar; uniform vec3 uSkySun; u
 
 // round D: does the water's mirror skip this frame? Only with the camera still, on a fast screen (frames under 9 ms, so the reflection
 // still changes ≥ 60 times a second), every other frame; on a 60 Hz screen, or while anything moves the camera or its lens, never
+const DUST_MAX = 4000;   // round M: the motes of moonlight in the forest (the light mode and the phone draw half)
 export function mirrorSkips(moved, frame, dtMs) { return !moved && dtMs < 9 && (frame & 1) === 1; }
 let once = null;
 export function loadAnfi() { return once || (once = loadNow()); }
@@ -115,14 +118,20 @@ async function loadNow() {
   if (prefetchP) await prefetchP.catch(() => {});   // round F: a background download under way ends first (never the same file twice)
   const t0 = performance.now();
   const info = kept.has('anfi.json') ? JSON.parse(await kept.get('anfi.json').text()) : await fetch(DIR + 'anfi.json').then(r => r.json()), DF = !!info.forest;   // DF: round D's forest and sunset (else B2's night)
-  const [stat, live, sA, sB, sT, rA, rB, rT, LUT, tWood, tBench, tStone, tBlack, X] = await Promise.all([
+  // round M (M-DESIGN): the night — only from anfi.json (a night bake); a sunset bake keeps the sunset. NI.retiradas: the plants taken
+  // out (none is in a baked forest)
+  const NI = nightOf(info), bakedSunE = DF ? info.sun.energy : 1;
+  const SKYC = NI ? GLSL_NIGHT : SKY;
+  const [stat, live, sA, sB, sT, rA, rB, rT, LUT, tWood, tBench, tStone, tBlack, X, NX] = await Promise.all([
     glb('anfi-static.glb'), glb('anfi-live.glb'),
     tex('lm-casca-aberto.png'), tex('lm-casca-sessao.png'), tex('lm-casca-tela.png'), tex('lm-resto-aberto.png'), tex('lm-resto-sessao.png'), tex('lm-resto-tela.png'),
     lut('lut-agx.png'),
     tex('tile-wood.jpg', true, true), tex('tile-bench.jpg', true, true), tex('tile-stone.jpg', true, true), tex('tile-stone-black.jpg', true, true),
     DF ? Promise.all([glb(info.forest.glb), tex(info.forest.atlas, true), tex('lm-casca-sol.png'), tex('lm-resto-sol.png')])
-       : Promise.all([tex('forest-near.png', true), tex('forest-mid.png', true), tex('forest-far.png', true)])]);
+       : Promise.all([tex('forest-near.png', true), tex('forest-mid.png', true), tex('forest-far.png', true)]),
+    NI ? Promise.all([glb('anfi-cume.glb'), tex(PANO.img, false), tex(PANO.mask, false)]) : null]);
   const [fNear, fMid, fFar] = DF ? [] : X, [treesGlb, tAtlas, sS, rS] = DF ? X : [];
+  const [cumeGlb, tPano, tPanoM] = NX || [];   // round M: the summit, the mountains' panorama and its mask
   const group = new THREE.Group(); group.name = 'anfi';
   const LUTS = new THREE.Vector2((LUT.image.width - 1) / LUT.image.width, 0.5 / LUT.image.width);   // sample texel centres
   const U = { uMix: { value: 1 }, uFilm: { value: new THREE.Vector3() }, uScr: { value: new THREE.Vector3() }, uT: { value: 0 },   // shared by every material
@@ -131,19 +140,19 @@ async function loadNow() {
   const R = k => new THREE.Vector2(info.lmax[k][0], info.lmax[k][1]);
   // round D: the sun (its direction toward it, its colour × strength ÷ π: a white diffuse surface's radiance under it), the sky's formula
   const LU = { uLut: { value: LUT }, uLutR: { value: new THREE.Vector2(info.lut.lo, info.lut.hi) }, uLutS: { value: LUTS } };
-  const SU = DF ? { uSunD: { value: new THREE.Vector3(...info.sun.dir).normalize() }, uSkyTop: { value: new THREE.Vector3(...info.sky.top) }, uSkyFar: { value: new THREE.Vector3(...info.sky.far) },
+  const SU = NI ? { uSunD: { value: new THREE.Vector3(...info.sun.dir).normalize() }, ...nightUniforms(THREE, U.uT) } : DF ? { uSunD: { value: new THREE.Vector3(...info.sun.dir).normalize() }, uSkyTop: { value: new THREE.Vector3(...info.sky.top) }, uSkyFar: { value: new THREE.Vector3(...info.sky.far) },
     uSkySun: { value: new THREE.Vector3(...info.sky.sun) }, uSkyGlow: { value: new THREE.Vector3(...info.sky.glow) }, uSkyK: { value: info.sky.strength },
     uSkyR: { value: new THREE.Vector4(info.sky.side[0], info.sky.side[1], info.sky.low[0], info.sky.low[1]) } } : {};
   const sunLum = DF ? 0.2126 * info.sun.colour[0] + 0.7152 * info.sun.colour[1] + 0.0722 * info.sun.colour[2] : 1;
   const SUNC = DF ? new THREE.Vector3(...info.sun.colour).multiplyScalar(1 / sunLum) : new THREE.Vector3();   // the «sol» bake is grey: its hue comes back here
-  const uSunK = { value: 0.55 };   // the sun layer's strength, the same in both states (D-DESIGN); 0.55 matches the d1 renders (Task 7: the seat's patch, the screen over it, the gallery)
+  const uSunK = { value: 0.55 * (NI ? info.sun.energy / bakedSunE : 1) };   // round M: before the bake, the sun's layer at the moon's strength   // the sun layer's strength, the same in both states (D-DESIGN); 0.55 matches the d1 renders (Task 7: the seat's patch, the screen over it, the gallery)
   // the trees' sun and sky: matched to the d1 renders (25 Nov) — seen from the seat they are near silhouettes (their lit sides face
   // away), and AgX's curve hides how much: at 1 the oculus' trees read 2.3× the render; at 0 / 0 nearly its value; 0.12 / 0.35 keeps a little life
   const uTreeK = { value: new THREE.Vector2(0.12, 0.35) };
   // round D3 (point 4): behind the audience the crowns read as night over the rim — a warm edge of the low sun on the crowns' outer fronds
   // (their outline against the sky), on the trees across from the oculus (~140–220°), higher in the crown more: x the strength, y how much
   // the solid middle of a frond is spared (toward its cut-out edge the light is fuller)
-  const uRim = { value: new THREE.Vector2(0.10, 0.5) };
+  const uRim = { value: new THREE.Vector2(NI ? 0.6 : 0.10, 0.5) };   // round M: the moon is 1/7 of the sun: its edge needs more
   // round D3 (point 6): the fronds' cut-out edge by alpha to coverage (the canvas has MSAA) — a define, so that off the shader is round D's
   let A2C = 0;
 
@@ -272,7 +281,7 @@ async function loadNow() {
       // the sky's light on a tree (its front and back face) and the haze toward the sky behind it vary slowly: they are worked out per
       // vertex, so a frond's pixel (drawn twice, with the water's mirror) only reads its texture, the sun and the view — on an integrated
       // GPU the trees' pixels were half the frame's cost (Task 7)
-      vertexShader: 'attribute float aSol; uniform float uT; uniform float uH; uniform float uR; uniform float uSway; uniform float uHaze; uniform vec2 uRim;\n' + SKY +
+      vertexShader: 'attribute float aSol; uniform float uT; uniform float uH; uniform float uR; uniform float uSway; uniform float uHaze; uniform vec2 uRim;\n' + SKYC +
         'varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vBark; varying float vSol; varying vec3 vAmbF; varying vec3 vAmbB; varying vec3 vHazeC; varying float vHazeK; varying float vRim;\n' +
         'void main(){ vUv = uv; vBark = 1.0 - color.r; vSol = aSol; vec3 p = position; float hf = clamp(p.y / uH, 0.0, 1.0);\n' +
         '  float ao = mix(0.5, 1.0, clamp(length(p.xz) / max(0.3, uR * (1.0 - 0.85 * hf)), 0.0, 1.0)) * mix(0.7, 1.0, hf);   /* deep in the crown and low: less sky */\n' +
@@ -328,7 +337,8 @@ async function loadNow() {
   if (DF) {
     const F = info.forest, byName = {}, rows = F.meshes.map(() => []);
     treesGlb.scene.traverse(o => { if (o.isMesh) byName[o.name] = o; });
-    F.instances.forEach(r => rows[r[0]].push(r));
+    const gone = (NI && NI.retiradas) || [];   // round M: the plants taken out (seen through the oculus, or past the summit's crest)
+    F.instances.filter(r => !gone.some(g => Math.abs(g[0] - r[1]) < 0.05 && Math.abs(g[1] - r[3]) < 0.05)).forEach(r => rows[r[0]].push(r));
     rows.forEach(rw => rw.sort((a, b) => Math.hypot(a[1], a[3]) - Math.hypot(b[1], b[3])));   // near to far: every camera is inside the ring, so the near trees hide the far ones before they are shaded
     const M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), S3 = new THREE.Vector3(), P3 = new THREE.Vector3();
     F.meshes.forEach((m, k) => {
@@ -368,9 +378,11 @@ async function loadNow() {
   }
 
   /* the sky (the fog's hue, the moon's glow behind the oculus), and the ground beyond the ring dissolving into the fog */
-  const skyMat = DF ? new THREE.ShaderMaterial({ toneMapped: false, side: THREE.BackSide, depthWrite: false, uniforms: { ...U, ...LU, ...SU },   // round D: the world's formula
-    vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'varying vec3 vD;\n' + VIEW + SKY + 'void main(){ gl_FragColor = vec4(view(skyRad(normalize(vD))), 1.0); }' })
+  const PU = tPano ? { uPano: { value: tPano }, uPanoM: { value: tPanoM }, uPanoR: { value: new THREE.Vector4(PANO.lon[0], PANO.lon[1], PANO.lat[0], PANO.lat[1]) }, uPanoK: { value: 1 } } : {};   // round M
+  const skyMat = DF ? new THREE.ShaderMaterial({ toneMapped: false, side: THREE.BackSide, depthWrite: false, uniforms: { ...U, ...LU, ...SU, ...PU }, defines: tPano ? { PANO: 1 } : {},   // round D: the world's formula
+    vertexShader: NI ? 'varying vec3 vD; void main(){ vD = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'   /* round M: the sky from the eye */
+      : 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying vec3 vD;\n' + VIEW + SKYC + (NI ? 'void main(){ vec3 nd = normalize(vD); vec3 c = view(skyView(nd));\n#ifdef PANO\n  vec4 p = panoAt(nd); c = mix(c, p.rgb, p.a);   /* the mountains from Blender, as rendered */\n#endif\n  gl_FragColor = vec4(c, 1.0); }' : 'void main(){ gl_FragColor = vec4(view(skyRad(normalize(vD))), 1.0); }') })
     : new THREE.ShaderMaterial({ toneMapped: false, side: THREE.BackSide, depthWrite: false,
     uniforms: { ...U, uSky: { value: new THREE.Color() }, uMoon: { value: new THREE.Color() }, uHor: { value: new THREE.Color() } },
     vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -380,15 +392,24 @@ async function loadNow() {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(140, 32, 16), skyMat); sky.renderOrder = -1; group.add(sky);
   const groundMat = DF ? new THREE.ShaderMaterial({ toneMapped: false, uniforms: { ...U, ...LU, ...SU, uSunE: { value: new THREE.Vector3(...info.sun.colour).multiplyScalar(info.sun.energy / Math.PI) },
       uAlb: { value: new THREE.Color('#1c1712') }, uHaze: { value: info.haze ? info.haze.density : 0.002 } },   // round D: the forest floor, in the trees' light, into the haze
-    vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: 'uniform vec3 uSunE; uniform vec3 uAlb; uniform float uHaze; varying vec3 vW;\n' + NOISE + VIEW + SKY +
-      'void main(){ float dap = smoothstep(0.35, 0.75, fbm(vW.xz * 0.12)) * 0.6;   /* the sun through the canopy: patches */\n' +
-      '  vec3 lin = uAlb * (0.9 + 0.3 * fbm(vW.xz * 0.8)) * (uSunE * uSunD.y * dap + skyRad(vec3(0.0, 1.0, 0.0)) * 0.6); vec3 v = vW - cameraPosition;\n' +
+    defines: NI ? { CUT: 1, SECTOR: (NI.sector || 85).toFixed(1) } : {},   // round M: behind the screen the summit's ground takes over (the same shading)
+    vertexShader: 'varying vec3 vW; varying vec3 vC; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;\n#ifdef CUME\n  vC = mix(vec3(0.0116, 0.0086, 0.0060), vec3(0.030, 0.030, 0.034), smoothstep(-6.3, -7.3, w.y));   /* grass on the summit, rock past its crest (noite_m PRE 6 m) */\n#else\n  vC = vec3(1.0);\n#endif\n  gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: 'uniform vec3 uSunE; uniform vec3 uAlb; uniform float uHaze; varying vec3 vW; varying vec3 vC;\n' + NOISE + VIEW + SKYC +
+      'void main(){\n#ifdef CUT\n  if (abs(degrees(atan(vW.x, -vW.z))) < SECTOR && length(vW.xz) > 9.6) discard;\n#endif\n  float dap = smoothstep(0.35, 0.75, fbm(vW.xz * 0.12)) * 0.6;   /* the sun through the canopy: patches */\n' +
+      '  vec3 lin = uAlb * vC * (0.9 + 0.3 * fbm(vW.xz * 0.8)) * (uSunE * uSunD.y * dap + skyRad(vec3(0.0, 1.0, 0.0)) * 0.6); vec3 v = vW - cameraPosition;\n' +
       '  lin = mix(lin, skyRad(normalize(vec3(v.x, 0.0, v.z))), 1.0 - exp(-uHaze * length(v))); gl_FragColor = vec4(view(lin), 1.0); }' })
     : new THREE.ShaderMaterial({ toneMapped: false, uniforms: { ...U, uNear: { value: fogColour(0.02) }, uFar: { value: new THREE.Color() } },
     vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: 'uniform vec3 uNear; uniform vec3 uFar; varying vec3 vW; void main(){ gl_FragColor = vec4(mix(uNear, uFar, smoothstep(11.0, 40.0, length(vW.xz))), 1.0);' + CS });
   const ground = new THREE.Mesh(new THREE.CircleGeometry(140, 64), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; group.add(ground);
+  // round M: the summit from Blender (noite_m.summit_mesh): the forest floor to its crest, then the fall — the ground's shading, its own
+  // colours (grass on the flat, rock on the fall: the vertex colours are its albedo)
+  let cume = null;
+  if (NI && cumeGlb) {
+    cumeGlb.scene.traverse(o => { if (o.isMesh && !cume) cume = o; });
+    if (cume) { const m = groundMat.clone(); m.uniforms = { ...groundMat.uniforms, uAlb: { value: new THREE.Color(1, 1, 1) } }; m.defines = { CUME: 1 };
+      cume.material = m; cume.name = 'SM_Cume'; cume.removeFromParent(); group.add(cume); }
+  }
   const lowMat = new THREE.ShaderMaterial({ toneMapped: false, transparent: true, depthWrite: false, uniforms: { ...U, uCol: { value: new THREE.Color() }, uA: { value: 0.12 } },
     vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: 'uniform vec3 uCol; uniform float uT; uniform float uA; varying vec3 vW;\n' + NOISE +
@@ -408,7 +429,7 @@ async function loadNow() {
   function setMix(k) {                                     // 0 «aberto» → 1 «sessão»
     U.uMix.value = k; const L = THREE.MathUtils.lerp;
     if (DF) {                                              // round D: the sun, the sky and the forest are the same in both states — the low mist warm
-      lowMat.uniforms.uCol.value.copy(warmColour(mixD('bank'))); uBack.value.copy(BACK_D);
+      lowMat.uniforms.uCol.value.copy(NI ? fogColour(mixD('bank')) : warmColour(mixD('bank'))); uBack.value.copy(BACK_D);   // round M: the low mist cool at night
     } else {
       trees.near.uniforms.uCol.value.copy(fogColour(mixD('near'))); trees.mid.uniforms.uCol.value.copy(fogColour(mixD('mid'))); trees.far.uniforms.uCol.value.copy(fogColour(mixD('far')));
       bankMat.uniforms.uCol.value.copy(fogColour(mixD('bank'))); lowMat.uniforms.uCol.value.copy(fogColour(mixD('bank')));
@@ -431,9 +452,12 @@ async function loadNow() {
     '  vec2 h = cameraPosition.xy + d.xy * t - uNoScr.xy; return smoothstep(0.1, 0.5, max(abs(h.x) - uNoHalf.x, abs(h.y) - uNoHalf.y)); }\n';   // gone 10 cm before the edge (a grain's sprite, the edge pixels)
   if (DF) {
     const sd = new THREE.Vector3(...info.sun.dir).normalize(), rnd = (a, b, s) => a + (b - a) * (Math.sin(s * 127.1) * 43758.5453 % 1 + 1) % 1;
-    const WARMD = new THREE.Color().setRGB(1.0, 0.78, 0.5, THREE.SRGBColorSpace);
+    const WARMD = NI ? new THREE.Color(MOON_HEX) : new THREE.Color().setRGB(1.0, 0.78, 0.5, THREE.SRGBColorSpace);   // round M: the moon's white-blue
+    // round M: the rays in the forest open from the moon's disc (they run toward it: seen from the room, they meet in it); the room's
+    // own come from the baked light's direction (sd), as the patch they land on
+    const md = NI ? new THREE.Vector3(...NIGHT.moon.disc).normalize() : sd;
     const shaftMat = new THREE.ShaderMaterial({ toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      uniforms: { ...U, uCol: { value: WARMD }, uSunD: { value: sd }, uK: { value: 1 }, uNoScr, uNoHalf },
+      uniforms: { ...U, uCol: { value: WARMD }, uSunD: { value: md }, uK: { value: 1 }, uNoScr, uNoHalf },
       vertexShader: 'attribute vec3 aA; attribute vec3 aB; attribute vec2 aW; varying vec2 vQ; varying vec3 vW; varying float vSeed;\n' +   // aW: half-width, seed
         'void main(){ vec3 ax = aB - aA; vec3 p = mix(aA, aB, uv.y); vec3 toCam = normalize(cameraPosition - p); vec3 side = normalize(cross(ax, toCam));\n' +
         '  p += side * (uv.x * 2.0 - 1.0) * aW.x; vQ = uv; vW = p; vSeed = aW.y; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }',
@@ -445,7 +469,7 @@ async function loadNow() {
     const beams = [];
     for (let i = 0; i < 12; i++) {                         // the forest: from 26 m up, along the light, down to the floor, between r 15 and 40 m
       const th = rnd(-150, 150, i + 1) * Math.PI / 180, r = rnd(15, 40, i + 7), x = r * Math.sin(th), z = -r * Math.cos(th), B_ = new THREE.Vector3(x, 0, z);
-      beams.push([B_.clone().addScaledVector(sd, 26 / sd.y), B_, rnd(0.8, 2.2, i + 3), 0.16 + rnd(0, 0.1, i + 11)]);
+      beams.push([B_.clone().addScaledVector(md, 26 / md.y), B_, rnd(0.8, 2.2, i + 3), 0.16 + rnd(0, 0.1, i + 11)]);
     }
     for (let i = 0; i < 5; i++) {                          // the room: short ones landing on the right side (x ≈ 6–8.5 m, z −5 … +2), up toward the sun
       const B_ = new THREE.Vector3(rnd(6.0, 8.5, i + 21), rnd(1.6, 4.5, i + 31), rnd(-5.0, 2.0, i + 41));
@@ -486,14 +510,14 @@ async function loadNow() {
     }
     cand.sort((p, q) => q.gap - p.gap);
     const picks = []; for (const c of cand) { if (picks.length >= 6) break; if (picks.every(o => Math.hypot(o.x - c.x, o.z - c.z) >= 5)) picks.push(c); }
-    const beamMat = shaftMat.clone(); beamMat.uniforms = { ...U, uCol: { value: WARMD }, uSunD: { value: sd }, uK: { value: 0.9 }, uNoScr, uNoHalf };   // looking away from the sun the haze scatters little (fwd 0.35): a strength that reads as beams
+    const beamMat = shaftMat.clone(); beamMat.uniforms = { ...U, uCol: { value: WARMD }, uSunD: { value: md }, uK: { value: 0.9 }, uNoScr, uNoHalf };   // looking away from the sun the haze scatters little (fwd 0.35): a strength that reads as beams
     beamMat.fragmentShader = beamMat.fragmentShader.replace('gl_FragColor = vec4(uCol * across * along * drift * fwd * uK * offScreen(vW), 1.0); }',
       'float dist = smoothstep(46.0, 16.0, distance(vW, cameraPosition)), endOn = 1.0 - pow(abs(dot(v, -uSunD)), 6.0);   /* far, or seen along its length: it fades */\n' +
       '  gl_FragColor = vec4(uCol * across * along * drift * fwd * uK * dist * endOn * offScreen(vW), 1.0); }');
     // each beam through a point of its gap in the air, 8–16 m up — where the line of sight passes over the audience's tiers — from the
     // ground up toward the sun as far again (the sun is low: drawn from the ground point, a beam ran 40 m sideways out of the frame,
     // its lower part behind the tiers)
-    const bl = picks.map((c, i) => { const h = rnd(8, 16, i + 81), P = new THREE.Vector3(c.x, h, c.z), L = h / sd.y; return [P.clone().addScaledVector(sd, L), P.clone().addScaledVector(sd, -L), rnd(0.6, 1.2, i + 71), i]; });
+    const bl = picks.map((c, i) => { const h = rnd(8, 16, i + 81), P = new THREE.Vector3(c.x, h, c.z), L = h / md.y; return [P.clone().addScaledVector(md, L), P.clone().addScaledVector(md, -L), rnd(0.6, 1.2, i + 71), i]; });
     const bn = bl.length, bpos = new Float32Array(bn * 12), buv = new Float32Array(bn * 8), bA = new Float32Array(bn * 12), bB = new Float32Array(bn * 12), bW = new Float32Array(bn * 8), bidx = [];
     bl.forEach(([a, b, w], i) => { [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v], c) => { const j = i * 4 + c; buv.set([u, v], j * 2); bA.set([a.x, a.y, a.z], j * 3); bB.set([b.x, b.y, b.z], j * 3); bW.set([w, 40 + i * 2.3], j * 2); bpos.set([b.x, b.y, b.z], j * 3); }); bidx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3); });
     const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(bpos, 3)); bg.setAttribute('uv', new THREE.BufferAttribute(buv, 2));
@@ -504,9 +528,34 @@ async function loadNow() {
     for (let i = 0; i < BN; i++) { const [a, b, w] = bl[i % bn], t = rnd(0.55, 0.97, i + 901), q = a.clone().lerp(b, t); q.x += rnd(-w, w, i + 911) * 0.5; q.z += rnd(-w, w, i + 921) * 0.5; bdp.set([q.x, q.y, q.z], i * 3); bdph[i] = rnd(0, 6.283, i + 931); }
     const bdg = new THREE.BufferGeometry(); bdg.setAttribute('position', new THREE.BufferAttribute(bdp, 3)); bdg.setAttribute('aPh', new THREE.BufferAttribute(bdph, 1));
     const beamDust = new THREE.Points(bdg, dustMat); beamDust.name = 'FX_Beams_E_dust'; beamDust.frustumCulled = false; beamDust.renderOrder = 6; shafts.add(beamDust);
-    shafts.userData.beams = { mesh: beamMesh, dust: beamDust, mat: beamMat, at: picks.map(c => [+c.x.toFixed(1), +c.z.toFixed(1), +c.gap.toFixed(1)]) };
+    shafts.userData.beams = { mesh: beamMesh, dust: beamDust, mat: beamMat, at: picks.map(c => [+c.x.toFixed(1), +c.z.toFixed(1), +c.gap.toFixed(1)]),
+      axes: [...bl.map(([a, b]) => a.clone().sub(b).normalize().toArray()), ...beams.slice(0, 12).map(([a, b]) => a.clone().sub(b).normalize().toArray())] };   // round M (M4-b): the axes, toward the disc
+    /* round M (the owner: «muitos destes pontinhos, tipo no ar, a cintilar»): motes of moonlight in the air behind the audience — where
+       they can be seen from the room (Task 6: put first among the far trees, the shell and the near crowns hid every one): three in ten
+       in the air over the back tiers (r 4–9 m, 3–9 m up), five in ten in the forest above the shell's rim (gallery 155–205°, r 12–28 m,
+       4–18 m up), two in ten on the sides (125–155°, 205–235°, r 12–24 m, 6–16 m up); each drifts slowly and fades in and out on its
+       own beat (2–5 s); never over the screen (offScreen). Their order mixes the parts, so the light mode's first half keeps the spread */
+    if (NI) {
+      const N = DUST_MAX, p = new Float32Array(N * 3), ph = new Float32Array(N), tw = new Float32Array(N);
+      // a hash of its own: rnd's sin(127.1 s) gave near-equal values for these seeds (the motes stacked in two or three columns)
+      const hh = s => { const x = Math.sin(s * 12.9898 + 4.1414) * 43758.5453; return x - Math.floor(x); }, rr = (a, b, i, j) => a + (b - a) * hh(i * 7.31 + j * 1.17);
+      for (let i = 0; i < N; i++) { const k = i % 10, part = k < 3 ? 0 : k < 8 ? 1 : 2;
+        const a = part === 0 ? rr(140, 220, i, 1) : part === 1 ? rr(155, 205, i, 1) : (rr(0, 1, i, 2) < 0.5 ? rr(125, 155, i, 3) : rr(205, 235, i, 3));
+        const r = part === 0 ? rr(4, 9, i, 4) : part === 1 ? Math.sqrt(rr(12 * 12, 28 * 28, i, 4)) : rr(12, 24, i, 4);
+        const y = part === 0 ? rr(3, 9, i, 5) : part === 1 ? rr(4, 18, i, 5) : rr(6, 16, i, 5), th = a * Math.PI / 180;
+        p.set([r * Math.sin(th), y, -r * Math.cos(th)], i * 3); ph[i] = rr(0, 6.283, i, 6); tw[i] = rr(2, 5, i, 7); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1)); g.setAttribute('aTw', new THREE.BufferAttribute(tw, 1));
+      const mat = new THREE.ShaderMaterial({ toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...U, uCol: { value: WARMD }, uVH: shafts.userData.dustMat.uniforms.uVH, uK: { value: 1.4 }, uNoScr, uNoHalf },
+        vertexShader: 'attribute float aPh; attribute float aTw; uniform float uT; uniform float uVH; varying float vA; varying vec3 vP;\n' +
+          'void main(){ vec3 p = position + vec3(sin(uT * 0.11 + aPh) * 0.4, sin(uT * 0.07 + aPh * 1.3) * 0.3, cos(uT * 0.09 + aPh) * 0.4);\n' +
+          '  vec4 mv = viewMatrix * vec4(p, 1.0); gl_PointSize = clamp(0.10 * projectionMatrix[1][1] * uVH * 0.5 / -mv.z, 1.5, 4.5);   /* the creative chat: unseen at 100 % at 1–3 px */\n' +
+          '  float s = 0.5 + 0.5 * sin(uT * 6.2832 / aTw + aPh); vA = s * s * s; vP = p; gl_Position = projectionMatrix * mv; }',
+        fragmentShader: 'uniform vec3 uCol; uniform float uK; varying float vA; varying vec3 vP;\n' + OFFSCR +
+          'void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5) discard; gl_FragColor = vec4(uCol * uK * (0.15 + 0.85 * vA) * (1.0 - 2.0 * r) * offScreen(vP), 1.0); }' });
+      const pts = new THREE.Points(g, mat); pts.name = 'FX_Dust_M'; pts.frustumCulled = false; pts.renderOrder = 6; shafts.add(pts); shafts.userData.dustM = pts;
+    }
   }
-  const BACK_D = new THREE.Vector3(0.30, 0.20, 0.13);   // round D: the wave's outer top, in the low sun (linear light; matched to the d1 renders in Task 7)
+  const BACK_D = NI ? new THREE.Vector3(0.012, 0.015, 0.022) : new THREE.Vector3(0.30, 0.20, 0.13);   // round M: under the night sky, faint and cool   // round D: the wave's outer top, in the low sun (linear light; matched to the d1 renders in Task 7)
   function warmColour(d) {                               // a display value in the sunset haze's hue (sunset_d SKY.far), as fogColour does for the night
     const s = new THREE.Color('#b9a493').convertLinearToSRGB(), Ls = 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b, kk = d / Ls;
     return new THREE.Color().setRGB(Math.min(1, s.r * kk), Math.min(1, s.g * kk), Math.min(1, s.b * kk), THREE.SRGBColorSpace);
@@ -540,7 +589,13 @@ async function loadNow() {
     setScreen(rgb) { U.uScr.value.set(rgb[0], rgb[1], rgb[2]); },        // the film's radiance (linear mean × emission), for its gloss
     setNoScreen(c, hw, hh) { uNoScr.value.set(c.x, c.y, c.z, 0); uNoHalf.value.set(hw, hh); },
     mirrorTarget() { return water.getRenderTarget(); },
-    lean(on, nivel = 1) { mirrorLean = !!on; mirrorOff = !!on && nivel >= 3; water.material.uniforms.uOff.value = mirrorOff ? 1 : 0; },   // round I: step 3, the water its own dark colour   // the stage's warm-up compiles every material for it too (its variants are linear)
+    lean(on, nivel = 1) { mirrorLean = !!on; mirrorOff = !!on && nivel >= 3; water.material.uniforms.uOff.value = mirrorOff ? 1 : 0;
+      const dm = shafts.userData.dustM; if (dm) dm.geometry.setDrawRange(0, on ? DUST_MAX / 2 : DUST_MAX); },   // round M: the light mode (and the phone, which starts in it) draws half the motes
+    dustN() { const dm = shafts.userData.dustM; return dm ? Math.min(DUST_MAX, dm.geometry.drawRange.count) : 0; },   // round M (tests)
+    dustInfo() { const dm = shafts.userData.dustM; if (!dm) return null; const n = this.dustN(), p = dm.geometry.attributes.position.array; let back = 0;
+      for (let i = 0; i < n; i++) { let a = Math.atan2(p[i * 3], -p[i * 3 + 2]) * 180 / Math.PI; if (a < 0) a += 360; if (a >= 140 && a <= 220) back++; }
+      const c = dm.material.uniforms.uCol.value, mx = Math.max(c.r, c.g, c.b), mn = Math.min(c.r, c.g, c.b);
+      return { n, atras: n ? +(back / n).toFixed(3) : 0, cor: { r: +c.r.toFixed(3), g: +c.g.toFixed(3), b: +c.b.toFixed(3), sat: mx ? +((mx - mn) / mx).toFixed(3) : 0 }, mesh: dm }; },   // round I: step 3, the water its own dark colour   // the stage's warm-up compiles every material for it too (its variants are linear)
     setViewport(h, pr) { for (const s of lampSets) { s.mat.uniforms.uVH.value = h; s.mat.uniforms.uPR.value = pr; } if (shafts.userData.dustMat) shafts.userData.dustMat.uniforms.uVH.value = h * pr; },
     corePx, lampSets,
     // the strands and their tips light up for a work coming on (0 → 1 → 0 over 600 ms): 8% → 40% (decision of C2)
@@ -566,6 +621,11 @@ async function loadNow() {
     setPosters, posters, sprites: spiral.points, spriteMat: spiral.mat, tips, screenMat, sky, ground, trees, bankMat, water, lowMat,
     // round D: the 3D forest (its instanced meshes) and the sun layer's strength
     DF, forest, shafts, setSunK(k) { uSunK.value = k; },
+    // round M: the night (null on the sunset), its summit and the sky's uniforms (the stage drives the shooting star and the twinkle)
+    night: NI, cume, skyU: NI ? SU : null, panoU: tPano ? PU : null,
+    // tests only: the panorama's mask as pixels (R: the mountains' cover, G: the lakes), read once
+    panoMaskData() { if (!tPanoM) return null; if (this._pm) return this._pm; const im = tPanoM.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return (this._pm = { data: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }); },
     // round D's knobs (Task 7, matching the site to the approved renders): the sun layer on the room, the trees' sun and sky, the rays, the wave's top
     tune(o = {}) { if (o.rim != null) uRim.value.x = o.rim;
       if (o.a2c != null) { A2C = o.a2c ? 1 : 0; forest.forEach(m => { m.material.alphaToCoverage = !!A2C; m.material.defines.A2C = A2C; m.material.needsUpdate = true; }); } if (o.sunK != null) uSunK.value = o.sunK; if (o.treeSun != null) uTreeK.value.x = o.treeSun; if (o.treeAmb != null) uTreeK.value.y = o.treeAmb;

@@ -12,6 +12,8 @@ import { clamp, lerp, fit, damp, EASE, onFrame, frameStats, setHeavy, log, isPho
 import { asset, media } from './data.js';
 import { loadTheatre, loadHat, paintHat } from './theatre3d.js';
 import { loadAnfi } from './anfi3d.js';
+import { shootingAt, skyPart, throughOculus, bandDist, NIGHT, setPanoMask } from './nightsky.js';
+let anPanoSet = false;
 import { pickHat, aimAt, descentAt, DESCENT_MS, SHORT_FROM, SHORT_MS, wheelLook, fling, clampPitch } from './anfie.js';
 import { createCloth, smoothGrid, gridNormals } from './silkcloth.js';
 import { playFilm, stopFilm, filmOf } from './film.js';
@@ -315,6 +317,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   if (theatreOn()) ensureTheatre();            // start loading at once: by the time the Work page opens it is usually there
   /* the amphitheatre (plan §15, phases C1 and C2): the opening with the silk, swaps in the seat, the 360° gallery; see C2 below */
   let anFilmK = 1;                                // C2: the film lights the room in its true proportion (was 0.6 in C1)
+  const FILM_LIN = 1.57;                          // round M: the film's linear mean × this lights the room (the logo reel and c28: sRGB ÷ linear 1.56–1.58)
   const AN_LIGHT = { key: 3.8, fill: 0.1, amb: 0.015 };        // tuned against the B2 render (hats' medians) under the 60% cap
   let filmFrame = null, filmFrameP = null;   // round J: the frame of film from Blender (filmstrip.js)
   let HOLO = null;   // round K: the hologram projector (holo.js) — its k (0 off … 1 on) fades the big screen and the screen's light
@@ -763,7 +766,10 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     const tl0 = anFilm.lin || [0.005, 0.005, 0.005]; if (!anFilm.linS) anFilm.linS = [0.005, 0.005, 0.005];
     for (let i = 0; i < 3; i++) anFilm.linS[i] += (tl0[i] - anFilm.linS[i]) * kF;
     const on = screen.visible ? holoK() : 0, e = AN.screenMat.uniforms.uEmit.value * on, lin = anFilm.linS;   // round K: the projector off takes the screen's light with it
-    AN.setFilm([anFilm[0] * anFilmK * on, anFilm[1] * anFilmK * on, anFilm[2] * anFilmK * on]); AN.setScreen([lin[0] * e, lin[1] * e, lin[2] * e]);
+    // round M (the creative chat's retouch 1): the room is lit by the film's real light, its linear mean — the sRGB mean gave a dark shot
+    // ~10 × its light (the wall above the screen brighter than the film). FILM_LIN keeps a bright shot as it was (sRGB ÷ linear ≈ 1.57 there)
+    const fl = anFilm.target && anFilm.lin ? anFilm.linS.map(v => v * FILM_LIN) : anFilm;
+    AN.setFilm([fl[0] * anFilmK * on, fl[1] * anFilmK * on, fl[2] * anFilmK * on]); AN.setScreen([lin[0] * e, lin[1] * e, lin[2] * e]);
     filmScr = (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]) * e;   // tests only (E2): the film's gloss on the room, its luminance
   }
   function setLight(k) {                       // 0 «sala acesa» → 1 «espetáculo»
@@ -798,6 +804,15 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
   let anNoScreen = false, anStill = false;   // anStill: tests only — the measure of the shafts holds reduced motion's freeze
   let anLean = 0, lowFor = 0, anCountFrom = Infinity;   // the light amphitheatre's guard (see the frame loop): level 0, 1 or 2
   const LEAN_RES = [1, 0.75, 0.6, 0.5];   /* round I: step 3, only from the 24 fps and median guards */ let anSlowTest = 0, anLeanNow = false;   // tests only: anSlowTest — ms of work added to each frame, as a slow GPU would; anLeanNow — the next level at the next frame
+  /* round M (M-DESIGN §1, the owner: «só no 360°»): the stars twinkle (not under reduced motion); the shooting star passes only in the
+     360° — never in «ver», where the film is watched, nor under reduced motion. skyClock: a test's own time for the calendar */
+  let skyClock = null, skyShoots = 0, skyLast = null, skyAllow = false;
+  function skyFrame(now) {
+    const u = AN.skyU, t = skyClock != null ? skyClock : now / 1000, ev = shootingAt(t);
+    skyAllow = anState === 'galeria' && !reduced(); u.uTw.value = reduced() ? 0 : 1;
+    if (skyAllow && ev) { u.uShA.value.set(ev.from[0], ev.from[1], ev.from[2], (t - ev.t0) / ev.dur); u.uShB.value.set(ev.to[0], ev.to[1], ev.to[2], 1); if (ev.t0 !== skyLast) { skyLast = ev.t0; skyShoots++; } }
+    else u.uShA.value.w = -1;
+  }
   /* tests only: what the picture shows, pixel by pixel (an id pass: screen, water, hats, lamps, posters, sky, fog bank, the three
      rings of trees; the rest is the room), with the measures of §15 taken from the real frame */
   function measureAnfi() {
@@ -816,7 +831,11 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     AN.group.traverse(o => {
       if (!o.isMesh) return; const n = o.name;
       if (o.userData.noId) { hide.push(o); return; }
-      if (o === AN.ground) { sw(o, C('chao')); return; }
+      if (o === AN.ground && AN.night) {   // round M: the ground cut behind the screen as it is drawn (the summit and the sky's mountains show there)
+        sw(o, new THREE.ShaderMaterial({ toneMapped: false, defines: { ...o.material.defines }, uniforms: { uC: { value: sRGB('chao') } },
+          vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+          fragmentShader: 'uniform vec3 uC; varying vec3 vW; void main(){\n#ifdef CUT\n  if (abs(degrees(atan(vW.x, -vW.z))) < SECTOR && length(vW.xz) > 9.6) discard;\n#endif\n  gl_FragColor = vec4(uC, 1.0); }' })); return; }
+      if (o === AN.ground || (AN.cume && o === AN.cume)) { sw(o, C('chao')); return; }   // round M: the summit is ground
       if (o === AN.sky) sw(o, Object.assign(C('ceu'), { side: THREE.BackSide, depthWrite: false }));
       else if (n.startsWith('SM_Lamp')) sw(o, C('lampadas'));
       // round E: the posters are drawn both sides (setPosters) and seen from inside the shell by their back — a front-only id left them out
@@ -1400,6 +1419,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       camera.lookAt(look);
       if (anState === 'galeria') setPortalFocus(nearestPortal());
       AN.tick(now / 1000); sampleFilm(now); AN.setViewport(renderer.getContext().drawingBufferHeight, renderer.getPixelRatio());
+      if (AN.skyU) skyFrame(now);   // round M: the twinkle and the shooting star
       // round F (Task 10): the limit is min(50, 0.8 × the display's cadence) — a 30 Hz display is not slow at 30 fps (24 then; 48 at 60 Hz)
       const leanLim = frameStats.cad ? Math.min(50, 0.8 * frameStats.cad) : 50;
       if (anLean < 2 && now > anCountFrom && dt > 0 && dt < 0.25) lowFor = 1 / dt < leanLim ? lowFor + dt : Math.max(0, lowFor - dt);
@@ -1799,7 +1819,9 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       const warm = px => { let n = 0, w = 0; for (let y = Math.floor(H / 2); y < H; y++) for (let x = 0; x < W; x++) { if (!OUT.includes(a._cls[y * W + x])) continue; const i = (y * W + x) * 4, r = px[i] / 255, g = px[i + 1] / 255, bl = px[i + 2] / 255, mx = Math.max(r, g, bl), d = mx - Math.min(r, g, bl); n++;   // rows from the bottom: the upper half
         if (mx > 0.12 && d / mx > 0.3) { const h = (mx === r ? ((g - bl) / d) % 6 : mx === g ? (bl - r) / d + 2 : (r - g) / d + 4) * 60; if (h >= 20 && h <= 50) w++; } } return Math.round(w / n * 1000) / 10; };
       let nt = 0, ch = 0; for (let i = 0; i < W * H; i++) if (a._cls[i] === T) { nt++; const k = i * 4; if (Math.max(Math.abs(a._px[k] - b._px[k]), Math.abs(a._px[k + 1] - b._px[k + 1]), Math.abs(a._px[k + 2] - b._px[k + 2])) > 2) ch++; }
-      return { quentes_com: warm(a._px), quentes_sem: warm(b._px), tela_px: nt, tela_mudada_pct: nt ? Math.round(ch / nt * 10000) / 100 : 0 };
+      // round M: the moonlight's share — lit (max > 0.10), blue at least as red: the night's white-blue (the warm share stays for the sunset)
+      const cool = px => { let n = 0, w = 0; for (let y = Math.floor(H / 2); y < H; y++) for (let x = 0; x < W; x++) { if (!OUT.includes(a._cls[y * W + x])) continue; const i = (y * W + x) * 4, mx = Math.max(px[i], px[i + 1], px[i + 2]) / 255; n++; if (mx > 0.10 && px[i + 2] >= px[i]) w++; } return Math.round(w / n * 1000) / 10; };
+      return { quentes_com: warm(a._px), quentes_sem: warm(b._px), frios_com: cool(a._px), frios_sem: cool(b._px), tela_px: nt, tela_mudada_pct: nt ? Math.round(ch / nt * 10000) / 100 : 0 };
     },
     anfiCover() { return oculusCover(); },
     anfiSlowmo(k) { slowmo = k || 1; },
@@ -1864,6 +1886,50 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     anfiSilkJitter(ms, seed = 7) { const a = silkPlan(1, seed), b = silkPlan(1, seed); silkAdvance(a, ms); let t = 0, k = 0; while (t < ms) { t = Math.min(ms, t + 1000 / 60 + (k++ % 2 ? 0.4 : -0.4)); silkFrame(b, t); }
       let d = 0; for (let i = 0; i < a.cloth.pos.length; i++) d = Math.max(d, Math.abs(a.cloth.pos[i] - b.cloth.pos[i])); return { desvio: +d.toExponential(2), ms: [+a.ms.toFixed(2), +b.ms.toFixed(2)] }; },
     // tests only: tune the amphitheatre's live values against the B2 renders (screen emission, film factor, the hats' lights)
+    // tests only (round M, Task 5: choosing the moon's place): the disc moved to (az, el) in the gallery's yaw — the sky and the measure
+    anfiMoonTry(az, el) { if (!AN || !AN.skyU) return null; const a = az * Math.PI / 180, e = el * Math.PI / 180, d = [Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)];
+      NIGHT.moon.disc = d; AN.skyU.uMoonD.value.set(d[0], d[1], d[2]); return d; },
+    // tests only (round M): the sky's own clock (null: the real one; 0 also counts the shooting stars from nought)
+    anfiSkyClock(t) { skyClock = t; if (t === 0) { skyShoots = 0; skyLast = null; } return { t: skyClock, shoots: skyShoots, allowShoot: skyAllow }; },
+    // tests only (round M): the night in this frame — per pixel its line of sight: the sky's part (mountain, lake, sky), the moon's disc
+    // seen or hidden, the trees through the oculus, the warm (20–50°, saturation > 0.3) and the cool (blue ≥ red) shares, the bright stars
+    anfiNight() {
+      if (!AN || !AN.night) return { on: false };
+      if (AN.panoMaskData && !anPanoSet) { const pm = AN.panoMaskData(); if (pm) setPanoMask(pm); anPanoSet = true; }   // round M: the Blender panorama's mountains and lakes
+      const m = measureAnfi(), cls = m._cls, names = m._names, px = m._px, lum = m._lum, W = m.w, H = m.h, ix = k => names.indexOf(k) + 1, SKYI = ix('ceu'), T = [ix('perto'), ix('longe')];
+      camera.updateMatrixWorld(); const inv = camera.projectionMatrixInverse, cw = camera.matrixWorld, v = new THREE.Vector3(), C = camera.position.toArray(), md = new THREE.Vector3(...NIGHT.moon.disc).normalize();
+      let warm = 0, cool = 0, nc = 0, trees = 0, stars = 0, lake = 0, mount = 0, sky = 0, mVis = 0, mTot = 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, c = cls[i];
+        v.set((x + 0.5) / W * 2 - 1, (y + 0.5) / H * 2 - 1, 1).applyMatrix4(inv).applyMatrix4(cw).sub(camera.position).normalize(); const d = [v.x, v.y, v.z];
+        const mAng = v.angleTo(md) * 180 / Math.PI; if (mAng <= NIGHT.moon.r) { mTot++; if (c === SKYI) mVis++; }
+        const r = px[i * 4] / 255, g = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn;
+        if (c === SKYI || T.includes(c)) { if (mx > 0.02) { nc++; if (b >= r) cool++; if (mx > 0.12 && dd / mx > 0.3) { const h = (mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4) * 60; if (h >= 20 && h <= 50) warm++; } } }
+        if (T.includes(c) && throughOculus(C, d)) trees++;
+        if (c === SKYI) { sky++; const p = skyPart(d); if (p === 'montanha') mount++; else if (p === 'lago') lake++; else if (lum[i] > 0.35 && mAng > NIGHT.moon.halo) stars++; } }
+      const bm = AN.shafts.userData.beams, dev = bm && bm.axes ? bm.axes.map(a => +(new THREE.Vector3(...a).angleTo(md) * 180 / Math.PI).toFixed(2)) : [];
+      return { on: true, moonPx: { visiveis: mVis, total: mTot }, beamsDev: dev, warmPct: nc ? Math.round(warm / nc * 1000) / 10 : 0, coolPct: nc ? Math.round(cool / nc * 1000) / 10 : 0,
+        treesInOculus: trees, montanha: mount, lago: lake, ceu: sky, estrelas: stars, crest: AN.night.crest_r, allowShoot: skyAllow, shoots: skyShoots, tw: AN.skyU ? AN.skyU.uTw.value : null, dustN: AN.dustN ? AN.dustN() : null };
+    },
+    // tests only (round M, M6): the motes — how many are drawn, the share behind the audience, their colour, and the screen's pixels
+    // with them and without them (the share that changes by more than 2/255)
+    anfiDust() {
+      if (!AN || !AN.dustInfo) return null; const d = AN.dustInfo(); if (!d) return null;
+      const a = measureAnfi(); d.mesh.visible = false; const b = measureAnfi(); d.mesh.visible = true; const T = a._names.indexOf('tela') + 1; let n = 0, ch = 0;
+      for (let i = 0; i < a._cls.length; i++) { if (a._cls[i] !== T) continue; n++; for (let c = 0; c < 3; c++) if (Math.abs(a._px[i * 4 + c] - b._px[i * 4 + c]) > 2) { ch++; break; } }
+      let all = 0; for (let i = 0; i < a._cls.length; i++) for (let c = 0; c < 3; c++) if (Math.abs(a._px[i * 4 + c] - b._px[i * 4 + c]) > 2) { all++; break; }
+      return { n: d.n, atras: d.atras, cor: d.cor, ecraMudado: n ? Math.round(ch / n * 10000) / 100 : 0, ecraPx: n, quadroPx: all, visivel: d.mesh.visible, pai: !!d.mesh.parent && d.mesh.parent.visible };
+    },
+    // tests only (round M, M2-b): the galaxy in this frame — the sky's mean luminance within 4° of the band's line against 20–35° from it
+    // (the bright stars left out of both)
+    anfiBand() {
+      if (!AN || !AN.night) return null;
+      const m = measureAnfi(), cls = m._cls, names = m._names, lum = m._lum, W = m.w, H = m.h, SKYI = names.indexOf('ceu') + 1;
+      camera.updateMatrixWorld(); const inv = camera.projectionMatrixInverse, cw = camera.matrixWorld, v = new THREE.Vector3(); let a = 0, na = 0, b = 0, nb = 0, sa = 0, sb = 0;   /* round M: the bright stars counted apart, in and out of the band */
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { const i = y * W + x; if (cls[i] !== SKYI) continue; const star = lum[i] > 0.35;
+        v.set((x + 0.5) / W * 2 - 1, (y + 0.5) / H * 2 - 1, 1).applyMatrix4(inv).applyMatrix4(cw).sub(camera.position).normalize(); const o = bandDist([v.x, v.y, v.z]);
+        if (o < 4) { if (star) sa++; else { a += lum[i]; na++; } } else if (o > 20 && o < 35) { if (star) sb++; else { b += lum[i]; nb++; } } }
+      return { faixa: na ? +(a / na).toFixed(4) : null, fora: nb ? +(b / nb).toFixed(4) : null, razao: na && nb && b > 0 ? +((a / na) / (b / nb)).toFixed(2) : null, n: [na, nb], estrelas_dentro: na ? +(sa / (na + sa) * 1e4).toFixed(1) : null, estrelas_fora: nb ? +(sb / (nb + sb) * 1e4).toFixed(1) : null };
+    },
     anfiTune(o = {}) { if (o.slowMs != null) { anSlowTest = o.slowMs; return { slowMs: anSlowTest }; }   // D3b: also before the amphitheatre has loaded
       if (o.noParallel != null) { noParallel = !!o.noParallel; return { noParallel, paralelo: parallelOK() }; }   // round F, Task 3 (tests)
       if (o.silkSeed !== undefined) { silkSeedT = o.silkSeed; return { silkSeed: silkSeedT }; }          // round E: the silk's seed (null: a new one each swap)
@@ -1987,12 +2053,13 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
     // dark) and their mean luminance, against the room's wood in the upper half of the frame (the shell: below it are the tiers and the floor)
     anfiRim() {
       const m = measureAnfi(), cls = m._cls, names = m._names, lum = m._lum, px = m._px, ix = k => names.indexOf(k) + 1, T = [ix('perto'), ix('longe')];
-      let nt = 0, warm = 0, zl = 0, sl = 0, ns = 0; const W = m.w, H = m.h;
+      let nt = 0, warm = 0, cool = 0, zl = 0, sl = 0, ns = 0; const W = m.w, H = m.h;
       for (let i = 0; i < cls.length; i++) { const c = cls[i];
         if (c === 0) { if (Math.floor(i / W) >= H / 2) { sl += lum[i]; ns++; } continue; }   // the buffer runs bottom-up: the upper half
         if (T.includes(c)) { nt++; zl += lum[i]; const r = px[i * 4] / 255, g = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-          if (mx > 0.12 && d / mx > 0.3) { const h = (mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60; if (h >= 20 && h <= 50) warm++; } } }
-      return { arvores_px: nt, quentes_pct: nt ? Math.round(warm / nt * 1000) / 10 : 0, arvores_media: nt ? +(zl / nt).toFixed(3) : null, madeira_media: ns ? +(sl / ns).toFixed(3) : null };
+          if (mx > 0.12 && d / mx > 0.3) { const h = (mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60; if (h >= 20 && h <= 50) warm++; }
+          if (mx > 0.10 && b >= r) cool++; } }   /* round M: the moonlit edge (white-blue) */
+      return { arvores_px: nt, quentes_pct: nt ? Math.round(warm / nt * 1000) / 10 : 0, frios_pct: nt ? Math.round(cool / nt * 1000) / 10 : 0, arvores_media: nt ? +(zl / nt).toFixed(3) : null, madeira_media: ns ? +(sl / ns).toFixed(3) : null };
     },
     // tests only (criterion 4): what moves in 3 s at rest — per class, the share of its pixels that change by more than 2/255 from
     // second to second (the film paused); and the trees' fastest sway on screen, worked out from their shader (% of the width per s)
