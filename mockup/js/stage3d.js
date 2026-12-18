@@ -1917,7 +1917,7 @@ export function createStage3D(canvas, { projects, reduced, onShown, onState, the
       const a = measureAnfi(); d.mesh.visible = false; const b = measureAnfi(); d.mesh.visible = true; const T = a._names.indexOf('tela') + 1; let n = 0, ch = 0;
       for (let i = 0; i < a._cls.length; i++) { if (a._cls[i] !== T) continue; n++; for (let c = 0; c < 3; c++) if (Math.abs(a._px[i * 4 + c] - b._px[i * 4 + c]) > 2) { ch++; break; } }
       let all = 0; for (let i = 0; i < a._cls.length; i++) for (let c = 0; c < 3; c++) if (Math.abs(a._px[i * 4 + c] - b._px[i * 4 + c]) > 2) { all++; break; }
-      return { n: d.n, atras: d.atras, cor: d.cor, ecraMudado: n ? Math.round(ch / n * 10000) / 100 : 0, ecraPx: n, quadroPx: all, visivel: d.mesh.visible, pai: !!d.mesh.parent && d.mesh.parent.visible };
+      return { n: d.n, atras: d.atras, cor: d.cor, tam: d.tam, junto: d.junto, brilho: d.brilho, ecraMudado: n ? Math.round(ch / n * 10000) / 100 : 0, ecraPx: n, quadroPx: all, visivel: d.mesh.visible, pai: !!d.mesh.parent && d.mesh.parent.visible };
     },
     // tests only (round M, M2-b): the galaxy in this frame — the sky's mean luminance within 4° of the band's line against 20–35° from it
     // (the bright stars left out of both)

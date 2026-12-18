@@ -529,7 +529,7 @@ async function loadNow() {
     const bdg = new THREE.BufferGeometry(); bdg.setAttribute('position', new THREE.BufferAttribute(bdp, 3)); bdg.setAttribute('aPh', new THREE.BufferAttribute(bdph, 1));
     const beamDust = new THREE.Points(bdg, dustMat); beamDust.name = 'FX_Beams_E_dust'; beamDust.frustumCulled = false; beamDust.renderOrder = 6; shafts.add(beamDust);
     shafts.userData.beams = { mesh: beamMesh, dust: beamDust, mat: beamMat, at: picks.map(c => [+c.x.toFixed(1), +c.z.toFixed(1), +c.gap.toFixed(1)]),
-      axes: [...bl.map(([a, b]) => a.clone().sub(b).normalize().toArray()), ...beams.slice(0, 12).map(([a, b]) => a.clone().sub(b).normalize().toArray())] };   // round M (M4-b): the axes, toward the disc
+      seg: bl.map(([a, b]) => [a.clone(), b.clone()]), axes: [...bl.map(([a, b]) => a.clone().sub(b).normalize().toArray()), ...beams.slice(0, 12).map(([a, b]) => a.clone().sub(b).normalize().toArray())] };   // round M (M4-b): the axes, toward the disc
     /* round M (the owner: «muitos destes pontinhos, tipo no ar, a cintilar»): motes of moonlight in the air behind the audience — where
        they can be seen from the room (Task 6: put first among the far trees, the shell and the near crowns hid every one): three in ten
        in the air over the back tiers (r 4–9 m, 3–9 m up), five in ten in the forest above the shell's rim (gallery 155–205°, r 12–28 m,
@@ -539,19 +539,26 @@ async function loadNow() {
       const N = DUST_MAX, p = new Float32Array(N * 3), ph = new Float32Array(N), tw = new Float32Array(N);
       // a hash of its own: rnd's sin(127.1 s) gave near-equal values for these seeds (the motes stacked in two or three columns)
       const hh = s => { const x = Math.sin(s * 12.9898 + 4.1414) * 43758.5453; return x - Math.floor(x); }, rr = (a, b, i, j) => a + (b - a) * hh(i * 7.31 + j * 1.17);
-      for (let i = 0; i < N; i++) { const k = i % 10, part = k < 3 ? 0 : k < 8 ? 1 : 2;
-        const a = part === 0 ? rr(140, 220, i, 1) : part === 1 ? rr(155, 205, i, 1) : (rr(0, 1, i, 2) < 0.5 ? rr(125, 155, i, 3) : rr(205, 235, i, 3));
-        const r = part === 0 ? rr(4, 9, i, 4) : part === 1 ? Math.sqrt(rr(12 * 12, 28 * 28, i, 4)) : rr(12, 24, i, 4);
-        const y = part === 0 ? rr(3, 9, i, 5) : part === 1 ? rr(4, 18, i, 5) : rr(6, 16, i, 5), th = a * Math.PI / 180;
-        p.set([r * Math.sin(th), y, -r * Math.cos(th)], i * 3); ph[i] = rr(0, 6.283, i, 6); tw[i] = rr(2, 5, i, 7); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1)); g.setAttribute('aTw', new THREE.BufferAttribute(tw, 1));
-      const mat = new THREE.ShaderMaterial({ toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...U, uCol: { value: WARMD }, uVH: shafts.userData.dustMat.uniforms.uVH, uK: { value: 1.4 }, uNoScr, uNoHalf },
-        vertexShader: 'attribute float aPh; attribute float aTw; uniform float uT; uniform float uVH; varying float vA; varying vec3 vP;\n' +
+      /* the owner (18 Dec.): «quase que parecem flocos de neve» — the old size (1–3 px), the same number, gathered where the moon shines:
+         six in ten in the beams (each around a beam's axis, up to ~3 m off it, its upper two thirds — what shows over the shell), bright;
+         four in ten in eight loose patches in the dark of the forest and over the back tiers, dimmer. Their order mixes the two, so the
+         light mode's first half keeps the spread */
+      const bA = new Float32Array(N), PATCH = [[150, 16, 9], [168, 22, 12], [186, 14, 7], [204, 20, 13], [222, 17, 10], [146, 13, 8], [213, 15, 11], [180, 7, 6]];
+      for (let i = 0; i < N; i++) { const k = i % 10;
+        if (k < 6 && bl.length) { const [a, b] = bl[Math.floor(rr(0, bl.length - 0.001, i, 1))], t = rr(0.08, 0.72, i, 2), q = a.clone().lerp(b, t);
+          const off = 0.4 + 2.6 * Math.pow(rr(0, 1, i, 3), 2.0), th = rr(0, 6.283, i, 4), up = rr(-1, 1, i, 5) * 0.6;
+          q.x += off * Math.cos(th); q.z += off * Math.sin(th); q.y += off * up; p.set([q.x, q.y, q.z], i * 3); bA[i] = 3.0 - 0.8 * off / 3; }
+        else { const [pa, pr, py] = PATCH[Math.floor(rr(0, PATCH.length - 0.001, i, 1))], sp = 2.8 * Math.pow(rr(0, 1, i, 3), 0.7), th = rr(0, 6.283, i, 4), a = pa * Math.PI / 180;
+          p.set([pr * Math.sin(a) + sp * Math.cos(th), py + sp * rr(-0.7, 0.7, i, 5), -pr * Math.cos(a) + sp * Math.sin(th)], i * 3); bA[i] = 0.9; }
+        ph[i] = rr(0, 6.283, i, 6); tw[i] = rr(2, 5, i, 7); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1)); g.setAttribute('aTw', new THREE.BufferAttribute(tw, 1)); g.setAttribute('aB', new THREE.BufferAttribute(bA, 1));
+      const mat = new THREE.ShaderMaterial({ toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...U, uCol: { value: WARMD }, uVH: shafts.userData.dustMat.uniforms.uVH, uK: { value: 1.4 }, uSz: { value: new THREE.Vector3(0.012, 1.0, 3.0) }, uNoScr, uNoHalf },   /* round L's dust: 0.012, 1–3 px */
+        vertexShader: 'attribute float aPh; attribute float aTw; attribute float aB; uniform float uT; uniform float uVH; uniform vec3 uSz; varying float vA; varying float vB; varying vec3 vP;\n' +
           'void main(){ vec3 p = position + vec3(sin(uT * 0.11 + aPh) * 0.4, sin(uT * 0.07 + aPh * 1.3) * 0.3, cos(uT * 0.09 + aPh) * 0.4);\n' +
-          '  vec4 mv = viewMatrix * vec4(p, 1.0); gl_PointSize = clamp(0.10 * projectionMatrix[1][1] * uVH * 0.5 / -mv.z, 1.5, 4.5);   /* the creative chat: unseen at 100 % at 1–3 px */\n' +
+          '  vec4 mv = viewMatrix * vec4(p, 1.0); gl_PointSize = clamp(uSz.x * projectionMatrix[1][1] * uVH * 0.5 / -mv.z, uSz.y, uSz.z); vB = aB;\n' +
           '  float s = 0.5 + 0.5 * sin(uT * 6.2832 / aTw + aPh); vA = s * s * s; vP = p; gl_Position = projectionMatrix * mv; }',
-        fragmentShader: 'uniform vec3 uCol; uniform float uK; varying float vA; varying vec3 vP;\n' + OFFSCR +
-          'void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5) discard; gl_FragColor = vec4(uCol * uK * (0.15 + 0.85 * vA) * (1.0 - 2.0 * r) * offScreen(vP), 1.0); }' });
+        fragmentShader: 'uniform vec3 uCol; uniform float uK; varying float vA; varying float vB; varying vec3 vP;\n' + OFFSCR +
+          'void main(){ float r = length(gl_PointCoord - 0.5); if (r > 0.5) discard; gl_FragColor = vec4(uCol * uK * vB * (0.15 + 0.85 * vA) * (1.0 - 2.0 * r) * offScreen(vP), 1.0); }' });
       const pts = new THREE.Points(g, mat); pts.name = 'FX_Dust_M'; pts.frustumCulled = false; pts.renderOrder = 6; shafts.add(pts); shafts.userData.dustM = pts;
     }
   }
@@ -595,7 +602,10 @@ async function loadNow() {
     dustInfo() { const dm = shafts.userData.dustM; if (!dm) return null; const n = this.dustN(), p = dm.geometry.attributes.position.array; let back = 0;
       for (let i = 0; i < n; i++) { let a = Math.atan2(p[i * 3], -p[i * 3 + 2]) * 180 / Math.PI; if (a < 0) a += 360; if (a >= 140 && a <= 220) back++; }
       const c = dm.material.uniforms.uCol.value, mx = Math.max(c.r, c.g, c.b), mn = Math.min(c.r, c.g, c.b);
-      return { n, atras: n ? +(back / n).toFixed(3) : 0, cor: { r: +c.r.toFixed(3), g: +c.g.toFixed(3), b: +c.b.toFixed(3), sat: mx ? +((mx - mn) / mx).toFixed(3) : 0 }, mesh: dm }; },   // round I: step 3, the water its own dark colour   // the stage's warm-up compiles every material for it too (its variants are linear)
+      const sz = dm.material.uniforms.uSz ? dm.material.uniforms.uSz.value : null, bm = shafts.userData.beams, ax = bm ? bm.seg : null, br = dm.geometry.attributes.aB; let near = 0, sIn = 0, nIn = 0, sOut = 0, nOut = 0;
+      if (ax) for (let i = 0; i < n; i++) { const P = new THREE.Vector3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]); let dmin = 1e9; for (const [a, b] of ax) { const ab = b.clone().sub(a), t = Math.max(0, Math.min(1, P.clone().sub(a).dot(ab) / ab.lengthSq())); dmin = Math.min(dmin, P.distanceTo(a.clone().addScaledVector(ab, t))); }
+        const v = br ? br.array[i] : 1; if (dmin <= 3) { near++; sIn += v; nIn++; } else { sOut += v; nOut++; } }
+      return { n, atras: n ? +(back / n).toFixed(3) : 0, tam: sz ? [sz.y, sz.z] : null, junto: n ? +(near / n).toFixed(3) : 0, brilho: { raio: nIn ? +(sIn / nIn).toFixed(2) : 0, fora: nOut ? +(sOut / nOut).toFixed(2) : 0 }, cor: { r: +c.r.toFixed(3), g: +c.g.toFixed(3), b: +c.b.toFixed(3), sat: mx ? +((mx - mn) / mx).toFixed(3) : 0 }, mesh: dm }; },   // round I: step 3, the water its own dark colour   // the stage's warm-up compiles every material for it too (its variants are linear)
     setViewport(h, pr) { for (const s of lampSets) { s.mat.uniforms.uVH.value = h; s.mat.uniforms.uPR.value = pr; } if (shafts.userData.dustMat) shafts.userData.dustMat.uniforms.uVH.value = h * pr; },
     corePx, lampSets,
     // the strands and their tips light up for a work coming on (0 → 1 → 0 over 600 ms): 8% → 40% (decision of C2)

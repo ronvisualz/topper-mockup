@@ -82,8 +82,8 @@ export const GLSL_NIGHT =
   'vec3 skyView(vec3 d){ vec3 c = skyRad(d); float el = degrees(asin(clamp(d.y, -1.0, 1.0))); float az = degrees(atan(d.x, -d.z));\n' +
   /* the galaxy: a soft band along its great circle, cloudy, torn by dark dust, warmer and brighter toward its core */
   '  float off = degrees(asin(clamp(abs(dot(d, uGalP)), 0.0, 1.0))); vec3 q = normalize(d - uGalP * dot(d, uGalP)); float core = pow(0.5 + 0.5 * dot(q, uGalA), 3.0);\n' +
-  '  float glow = exp(-pow(off / ' + F(NIGHT.galaxy.width) + ', 2.0)) * (0.05 + 0.9 * pow(nF3(d * 4.0), 3.0)); float dust = smoothstep(0.48, 0.62, nF3(d * 11.0 + 3.0)) * exp(-pow(off / 5.0, 2.0));\n' +
-  '  float gal = glow * (1.0 - 0.75 * dust) * (0.35 + 1.3 * core); c += mix(uGalC, uGalW, pow(core, 4.0)) * gal * 0.24 * uGalK;\n' +
+  '  float glow = exp(-pow(off / ' + F(NIGHT.galaxy.width) + ', 2.0)) * (0.15 + 0.8 * pow(nF3(d * 4.0), 3.0)); float dust = smoothstep(0.48, 0.62, nF3(d * 11.0 + 3.0)) * exp(-pow(off / 5.0, 2.0));\n' +
+  '  float gal = glow * (1.0 - 0.75 * dust) * (0.8 + 0.55 * core);   /* the owner (18 Dec.): it ran out over the room — the core ~1.2 ×, the arm over the room ~2.5 × (with the floor of the glow) */ c += mix(uGalC, uGalW, pow(core, 4.0)) * gal * 0.24 * uGalK;\n' +
   /* the stars: many faint ones (more inside the band), fewer bright ones */
   '  float dens = 1.0 + 14.0 * glow;   /* the band made of stars, not of haze */ c += vec3(0.9, 0.95, 1.0) * (nStars(d, 260.0, 0.22 * dens, 0.10) * 0.35 + nStars(d, 90.0, 0.05, 0.08) * 1.6) * uStarK;\n' +
   /* the moon: a white-blue disc with faint marks, and a halo; the trees hide most of it */
